@@ -15,6 +15,7 @@
 </head>
 <body>
   <div id="game-container" class="game-container">
+    <canvas id="fx-canvas" class="fx-canvas"></canvas>
     <!-- Top Header -->
     <header class="top-header">
       <div class="brand-badge">🐾 喵趣数独</div>
@@ -22,6 +23,7 @@
         <span id="current-diff-label">中等</span> ▾
       </button>
       <div class="top-icons">
+        <button id="btn-stats" class="icon-btn" title="战绩统计">🏆</button>
         <button id="btn-qr" class="icon-btn" title="手机扫码畅玩">📱</button>
         <button id="btn-toggle-sound" class="icon-btn active" title="音乐开关">🎵</button>
         <button id="btn-settings" class="icon-btn" title="游戏设置">⚙️</button>
@@ -138,9 +140,8 @@
       </div>
     </section>
 
-    <!-- 9x9 Sudoku Board & FX Canvas -->
+    <!-- 9x9 Sudoku Board -->
     <main class="board-container" id="board-container">
-      <canvas id="fx-canvas" class="fx-canvas"></canvas>
       <div id="sudoku-grid" class="sudoku-grid">
         <!-- 81 cells dynamically built by game.js -->
       </div>
@@ -297,10 +298,50 @@
     </div>
   </div>
 
+  <!-- Modal: Stats & Records -->
+  <div id="modal-stats" class="modal-backdrop">
+    <div class="modal-card">
+      <h2 class="modal-title">🏆 喵酱荣誉殿堂</h2>
+      <div class="victory-stats" style="grid-template-columns: repeat(3, 1fr); padding: 10px;">
+        <div class="v-stat">
+          <span id="s-total-wins" class="v-stat-val">0</span>
+          <span class="v-stat-label">累计通关</span>
+        </div>
+        <div class="v-stat">
+          <span id="s-total-score" class="v-stat-val" style="color: var(--candy-coral);">0</span>
+          <span class="v-stat-label">总小鱼干</span>
+        </div>
+        <div class="v-stat">
+          <span id="s-best-combo" class="v-stat-val" style="color: var(--candy-purple);">x0</span>
+          <span class="v-stat-label">最高连击</span>
+        </div>
+      </div>
+      <div id="stats-diff-list" class="stats-diff-list">
+        <!-- Populated dynamically by game.js -->
+      </div>
+      <button id="close-stats-modal" class="btn-primary">返回游戏</button>
+    </div>
+  </div>
+
+  <!-- Modal: Game Over (3 Hearts Used) -->
+  <div id="modal-gameover" class="modal-backdrop">
+    <div class="modal-card" style="text-align: center;">
+      <h2 class="modal-title" style="color: var(--candy-pink-deep);">💔 红心用完啦喵~</h2>
+      <p style="color: var(--text-muted); font-size: 13px; line-height: 1.5;">
+        银渐层喵酱抱抱你！别灰心，要满血复活继续解开这一局，还是重新开一盘？
+      </p>
+      <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 6px;">
+        <button id="btn-revive-game" class="btn-primary">💖 满血复活继续玩</button>
+        <button id="btn-restart-game" class="btn-secondary">🔄 重新开始一局</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Game Victory -->
   <div id="modal-victory" class="modal-backdrop">
     <div class="modal-card" style="text-align: center;">
       <h2 class="modal-title victory">🎉 通关啦！太棒了！</h2>
+      <div id="v-new-record" class="new-record-badge" style="display:none;">🏆 刷新个人最佳纪录！</div>
       <p style="color: var(--text-muted); font-size: 13px;">完美解开谜题，智慧值 +100 ✨</p>
       
       <div class="victory-stats">

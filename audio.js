@@ -71,11 +71,10 @@ class SoundEngine {
 
   // 1. Cute Bubble Pop / Drop (Cell select / Button tap)
   playTap() {
+    this.vibrate(6);
     if (!this.soundEnabled) return;
     this.init();
     if (!this.ctx) return;
-
-    this.vibrate(6);
 
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -99,11 +98,10 @@ class SoundEngine {
 
   // 2. Gentle Toy Bell / Pencil Tap
   playNotePlaced() {
+    this.vibrate(5);
     if (!this.soundEnabled) return;
     this.init();
     if (!this.ctx) return;
-
-    this.vibrate(5);
 
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -342,11 +340,10 @@ class SoundEngine {
 
   // 9. Anime Kitten "Nya~" (喵呜~) Meow Sound
   playCatMeow() {
+    this.vibrate([12, 20]);
     if (!this.soundEnabled) return;
     this.init();
     if (!this.ctx) return;
-
-    this.vibrate([12, 20]);
 
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -379,11 +376,10 @@ class SoundEngine {
 
   // 10. Purring (呼噜呼噜~)
   playCatPurr() {
+    this.vibrate([20, 20, 20, 20, 20]);
     if (!this.soundEnabled) return;
     this.init();
     if (!this.ctx) return;
-
-    this.vibrate([20, 20, 20, 20, 20]);
 
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -400,6 +396,35 @@ class SoundEngine {
 
     osc.start(now);
     osc.stop(now + 0.4);
+  }
+
+  // 11. Digit Set Complete (集齐9个同数字小圆满音效)
+  playDigitComplete() {
+    this.vibrate([18, 20, 30]);
+    if (!this.soundEnabled) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const notes = [783.99, 987.77, 1318.51];
+    notes.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      const t = now + idx * 0.055;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.24, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(t);
+      osc.stop(t + 0.28);
+    });
   }
 }
 

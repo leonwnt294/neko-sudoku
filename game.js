@@ -19,6 +19,11 @@ class ArcadeSudokuGame {
 
     this.selectedCell = null; // { r, c }
     this.isNotesMode = false;
+    this.lockedNumber = null; // Rapid-fill locked digit (1-9)
+    this.lastKeypadTap = { num: 0, time: 0 };
+    this.longPressTimer = null;
+    this.longPressTriggered = false;
+
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -29,7 +34,6 @@ class ArcadeSudokuGame {
 
     this.mistakes = 0;
     this.maxMistakes = 3;
-    this.mistakeLimitEnabled = true;
 
     this.timer = 0;
     this.timerInterval = null;
@@ -44,6 +48,7 @@ class ArcadeSudokuGame {
       mistakeLimit: false // Default to relaxing arcade mode (unlimited tries)
     };
 
+    this.stats = this.loadStats();
     this.loadSettings();
     this.initDOM();
 
@@ -52,12 +57,47 @@ class ArcadeSudokuGame {
       this.startNewGame(this.difficulty);
     }
 
-    // Auto-save progress on exit or switching tabs/apps
+    // Auto-save progress & pause timer when switching tabs/apps
     window.addEventListener('beforeunload', () => this.saveProgress());
     window.addEventListener('pagehide', () => this.saveProgress());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.saveProgress();
+      if (document.hidden) {
+        this.isPaused = true;
+        this.saveProgress();
+      } else {
+        this.isPaused = this.hasOpenModal();
+      }
     });
+  }
+
+  hasOpenModal() {
+    return document.querySelectorAll('.modal-backdrop.open').length > 0;
+  }
+
+  loadStats() {
+    const defaultStats = {
+      totalWins: 0,
+      totalScore: 0,
+      bestCombo: 0,
+      bestByDiff: {}
+    };
+    const saved = localStorage.getItem('neko_sudoku_stats');
+    if (saved) {
+      try {
+        return { ...defaultStats, ...JSON.parse(saved) };
+      } catch (e) {}
+    }
+    return defaultStats;
+  }
+
+  saveStats() {
+    localStorage.setItem('neko_sudoku_stats', JSON.stringify(this.stats));
+  }
+
+  formatTime(secs) {
+    const mins = String(Math.floor(secs / 60)).padStart(2, '0');
+    const rem = String(secs % 60).padStart(2, '0');
+    return `${mins}:${rem}`;
   }
 
   loadSettings() {
@@ -86,17 +126,58 @@ class ArcadeSudokuGame {
     document.getElementById('btn-notes').addEventListener('click', () => this.toggleNotesMode());
     document.getElementById('btn-hint').addEventListener('click', () => this.handleHint());
 
-    // Bind Number Keypad (1-9)
+    // Bind Number Keypad (1-9) with tap, double-tap & long-press lock
     for (let i = 1; i <= 9; i++) {
       const btn = document.getElementById(`num-btn-${i}`);
       if (btn) {
-        btn.addEventListener('click', () => this.handleNumberInput(i));
+        btn.addEventListener('pointerdown', () => {
+          this.longPressTriggered = false;
+          if (this.longPressTimer) clearTimeout(this.longPressTimer);
+          this.longPressTimer = setTimeout(() => {
+            this.longPressTriggered = true;
+            this.toggleNumberLock(i);
+          }, 380);
+        });
+
+        const clearPress = () => {
+          if (this.longPressTimer) {
+            clearTimeout(this.longPressTimer);
+            this.longPressTimer = null;
+          }
+        };
+        btn.addEventListener('pointerup', clearPress);
+        btn.addEventListener('pointercancel', clearPress);
+        btn.addEventListener('pointerleave', clearPress);
+
+        btn.addEventListener('click', () => {
+          if (this.longPressTriggered) {
+            this.longPressTriggered = false;
+            return;
+          }
+          const now = Date.now();
+          if (this.lockedNumber === i) {
+            // Tapping already-locked number unlocks it
+            this.setLockedNumber(null);
+            this.sound.playTap();
+            this.setNekoMood('normal', '已解除数字锁定喵~ 🐾');
+            return;
+          }
+          if (this.lastKeypadTap.num === i && now - this.lastKeypadTap.time < 320) {
+            // Double tap locks the number
+            this.lastKeypadTap = { num: 0, time: 0 };
+            this.toggleNumberLock(i);
+            return;
+          }
+          this.lastKeypadTap = { num: i, time: now };
+          this.handleNumberInput(i);
+        });
       }
     }
 
     // Top Header Buttons
     document.getElementById('btn-new-game').addEventListener('click', () => this.openDifficultyModal());
     document.getElementById('btn-settings').addEventListener('click', () => this.openSettingsModal());
+    document.getElementById('btn-stats')?.addEventListener('click', () => this.openStatsModal());
     
     // Neko Cat Avatar Interaction
     const nekoBtn = document.getElementById('neko-avatar-btn');
@@ -111,9 +192,10 @@ class ArcadeSudokuGame {
         const descEl = document.getElementById('qr-url-desc');
         const isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
         if (urlEl && !isLocal) {
-          urlEl.textContent = `${window.location.origin}/`;
+          urlEl.textContent = new URL('./', window.location.href).href;
           if (descEl) descEl.textContent = '在任意手机浏览器中直接打开以下专属网址：';
         }
+        this.isPaused = true;
         document.getElementById('modal-qr').classList.add('open');
       });
     }
@@ -127,10 +209,15 @@ class ArcadeSudokuGame {
     if (copyUrlBtn) {
       copyUrlBtn.addEventListener('click', () => {
         const text = document.getElementById('qr-url-text').textContent;
-        navigator.clipboard?.writeText(text).then(() => {
+        const onCopied = () => {
           copyUrlBtn.textContent = '✅ 已复制到剪贴板！';
           setTimeout(() => { copyUrlBtn.textContent = '📋 复制手机网址'; }, 2000);
-        });
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onCopied).catch(() => this.fallbackCopy(text, onCopied));
+        } else {
+          this.fallbackCopy(text, onCopied);
+        }
       });
     }
 
@@ -138,15 +225,21 @@ class ArcadeSudokuGame {
     soundBtn.addEventListener('click', () => {
       const enabled = this.sound.toggleSound();
       soundBtn.classList.toggle('active', enabled);
-      soundBtn.innerHTML = enabled ? '🔊' : '🔇';
+      soundBtn.innerHTML = enabled ? '🎵' : '🔇';
     });
     soundBtn.classList.toggle('active', this.sound.soundEnabled);
-    soundBtn.innerHTML = this.sound.soundEnabled ? '🔊' : '🔇';
+    soundBtn.innerHTML = this.sound.soundEnabled ? '🎵' : '🔇';
 
     // Modals
     document.getElementById('close-diff-modal').addEventListener('click', () => this.closeModals());
     document.getElementById('close-settings-modal').addEventListener('click', () => this.closeModals());
+    document.getElementById('close-stats-modal')?.addEventListener('click', () => this.closeModals());
     document.getElementById('btn-play-again').addEventListener('click', () => {
+      this.closeModals();
+      this.startNewGame(this.difficulty);
+    });
+    document.getElementById('btn-revive-game')?.addEventListener('click', () => this.handleReviveGame());
+    document.getElementById('btn-restart-game')?.addEventListener('click', () => {
       this.closeModals();
       this.startNewGame(this.difficulty);
     });
@@ -226,6 +319,53 @@ class ArcadeSudokuGame {
     }
   }
 
+  fallbackCopy(text, onCopied) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      onCopied();
+    } catch (e) {}
+  }
+
+  getCanvasPos(el) {
+    if (!el || !this.fx || !this.fx.canvas) return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    const canvasRect = this.fx.canvas.getBoundingClientRect();
+    return {
+      x: rect.left - canvasRect.left + rect.width / 2,
+      y: rect.top - canvasRect.top + rect.height / 2
+    };
+  }
+
+  toggleNumberLock(num) {
+    const btn = document.getElementById(`num-btn-${num}`);
+    if (btn && btn.classList.contains('completed')) return;
+    if (this.lockedNumber === num) {
+      this.setLockedNumber(null);
+      this.sound.playTap();
+      this.setNekoMood('normal', '已解除数字锁定喵~ 🐾');
+    } else {
+      this.setLockedNumber(num);
+      this.sound.playNotePlaced();
+      this.setNekoMood('happy', `🔒 已锁定数字 ${num}！连点空格即可快填喵~ ✨`);
+    }
+  }
+
+  setLockedNumber(num) {
+    this.lockedNumber = num;
+    for (let i = 1; i <= 9; i++) {
+      const btn = document.getElementById(`num-btn-${i}`);
+      if (btn) btn.classList.toggle('locked', i === num);
+    }
+    this.renderBoardHighlights();
+  }
+
   startNewGame(difficulty = 'medium') {
     // Clear previous saved progress on starting a fresh game
     localStorage.removeItem('arcade_sudoku_progress');
@@ -236,6 +376,7 @@ class ArcadeSudokuGame {
     // Update Difficulty Button Label
     const diffLabel = this.engine.DIFFICULTIES[difficulty]?.label || '中等';
     document.getElementById('current-diff-label').textContent = diffLabel;
+    document.getElementById('timer-display').textContent = '00:00';
 
     // Generate puzzle
     const data = this.engine.generate(difficulty);
@@ -250,12 +391,14 @@ class ArcadeSudokuGame {
 
     this.history = [];
     this.selectedCell = null;
+    this.setLockedNumber(null);
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this.isFever = false;
     this.mistakes = 0;
     this.timer = 0;
+    this.isPaused = false;
     this.isGameOver = false;
 
     this.resetCombo();
@@ -263,6 +406,7 @@ class ArcadeSudokuGame {
     this.updateStatsUI();
     this.buildBoardDOM();
     this.updateKeypadCounts();
+    this.updateUndoButton();
 
     // Auto-select first empty cell
     for (let r = 0; r < 9; r++) {
@@ -302,7 +446,8 @@ class ArcadeSudokuGame {
         prevVal: item.prevVal,
         newVal: item.newVal,
         prevNotes: item.prevNotes ? Array.from(item.prevNotes) : [],
-        newNotes: item.newNotes ? Array.from(item.newNotes) : []
+        newNotes: item.newNotes ? Array.from(item.newNotes) : [],
+        removedPeers: item.removedPeers || []
       })),
       timestamp: Date.now()
     };
@@ -323,6 +468,11 @@ class ArcadeSudokuGame {
         return false;
       }
 
+      if (this.settings.mistakeLimit && (state.mistakes || 0) >= this.maxMistakes) {
+        localStorage.removeItem('arcade_sudoku_progress');
+        return false;
+      }
+
       this.difficulty = state.difficulty || 'medium';
       localStorage.setItem('arcade_sudoku_diff', this.difficulty);
 
@@ -335,7 +485,9 @@ class ArcadeSudokuGame {
       this.maxCombo = state.maxCombo || 0;
       this.mistakes = state.mistakes || 0;
       this.timer = state.timer || 0;
+      this.isPaused = false;
       this.isGameOver = false;
+      this.setLockedNumber(null);
 
       this.history = (state.history || []).map(item => ({
         type: item.type,
@@ -344,16 +496,14 @@ class ArcadeSudokuGame {
         prevVal: item.prevVal,
         newVal: item.newVal,
         prevNotes: new Set(item.prevNotes || []),
-        newNotes: new Set(item.newNotes || [])
+        newNotes: new Set(item.newNotes || []),
+        removedPeers: item.removedPeers || []
       }));
 
       // Update UI Labels
       const diffLabel = this.engine.DIFFICULTIES[this.difficulty]?.label || '中等';
       document.getElementById('current-diff-label').textContent = diffLabel;
-
-      const mins = String(Math.floor(this.timer / 60)).padStart(2, '0');
-      const secs = String(this.timer % 60).padStart(2, '0');
-      document.getElementById('timer-display').textContent = `${mins}:${secs}`;
+      document.getElementById('timer-display').textContent = this.formatTime(this.timer);
 
       this.startTimer();
       this.updateStatsUI();
@@ -440,16 +590,11 @@ class ArcadeSudokuGame {
     const quote = quotes[Math.floor(Math.random() * quotes.length)];
     this.setNekoMood('happy', quote);
 
-    // Particle burst at cat head
+    // Particle burst at cat head (full-container canvas!)
     const nekoEl = document.getElementById('neko-avatar-btn');
     if (nekoEl && this.fx) {
-      const rect = nekoEl.getBoundingClientRect();
-      const boardRect = document.getElementById('board-container').getBoundingClientRect();
-      this.fx.cellBurst(
-        rect.left - boardRect.left + rect.width / 2,
-        rect.top - boardRect.top + rect.height / 2,
-        3
-      );
+      const pos = this.getCanvasPos(nekoEl);
+      this.fx.cellBurst(pos.x, pos.y, 4);
     }
   }
 
@@ -560,15 +705,25 @@ class ArcadeSudokuGame {
         cell.setAttribute('data-col', c);
 
         const val = this.currentBoard[r][c];
-        if (val !== 0) {
-          cell.textContent = val;
-          if (this.initialBoard[r][c] !== 0) {
-            cell.classList.add('clue');
-          }
+        if (val !== 0 && this.initialBoard[r][c] !== 0) {
+          cell.classList.add('clue');
         }
 
         // Click / Touch
         cell.addEventListener('click', () => {
+          if (this.isGameOver) return;
+
+          // If a number is locked for rapid-fill & clicked cell is empty
+          if (this.lockedNumber && this.currentBoard[r][c] === 0 && this.initialBoard[r][c] === 0) {
+            this.selectCell(r, c);
+            if (this.isNotesMode) {
+              this.toggleNote(r, c, this.lockedNumber);
+            } else {
+              this.placeNumber(r, c, this.lockedNumber);
+            }
+            return;
+          }
+
           this.sound.playTap();
 
           // Check if this empty cell is the sole remaining in row / column / box
@@ -583,6 +738,8 @@ class ArcadeSudokuGame {
         });
 
         grid.appendChild(cell);
+        // Always render content so restored notes appear immediately!
+        this.renderCellContent(r, c);
       }
     }
   }
@@ -593,19 +750,28 @@ class ArcadeSudokuGame {
     this.renderBoardHighlights();
   }
 
-  // Highlights based on selected cell
+  // Highlights based on selected cell & locked number
   renderBoardHighlights() {
     const cells = document.querySelectorAll('.cell');
     cells.forEach(el => {
       el.classList.remove('selected', 'highlight-peer', 'highlight-same');
     });
 
-    if (!this.selectedCell) return;
+    for (let i = 1; i <= 9; i++) {
+      document.getElementById(`num-btn-${i}`)?.classList.remove('key-highlight');
+    }
 
-    const { r: selR, c: selC } = this.selectedCell;
-    const selVal = this.currentBoard[selR][selC];
-    const boxR = Math.floor(selR / 3) * 3;
-    const boxC = Math.floor(selC / 3) * 3;
+    const selR = this.selectedCell ? this.selectedCell.r : -1;
+    const selC = this.selectedCell ? this.selectedCell.c : -1;
+    const selVal = (selR !== -1) ? this.currentBoard[selR][selC] : 0;
+    const matchDigit = selVal !== 0 ? selVal : (this.lockedNumber || 0);
+
+    if (matchDigit !== 0) {
+      document.getElementById(`num-btn-${matchDigit}`)?.classList.add('key-highlight');
+    }
+
+    const boxR = selR !== -1 ? Math.floor(selR / 3) * 3 : -1;
+    const boxC = selC !== -1 ? Math.floor(selC / 3) * 3 : -1;
 
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
@@ -614,18 +780,27 @@ class ArcadeSudokuGame {
 
         if (r === selR && c === selC) {
           cellEl.classList.add('selected');
-        } else {
-          // Crosshair Highlight
+        } else if (selR !== -1) {
           if (this.settings.highlightCross) {
             const inSameBox = (r >= boxR && r < boxR + 3 && c >= boxC && c < boxC + 3);
             if (r === selR || c === selC || inSameBox) {
               cellEl.classList.add('highlight-peer');
             }
           }
-          // Same Number Match Highlight
-          if (this.settings.highlightSame && selVal !== 0 && this.currentBoard[r][c] === selVal) {
+        }
+
+        // Same Number Match Highlight (Board digits + candidate notes!)
+        if (this.settings.highlightSame && matchDigit !== 0) {
+          if (this.currentBoard[r][c] === matchDigit && !(r === selR && c === selC)) {
             cellEl.classList.add('highlight-same');
+          } else if (this.currentBoard[r][c] === 0) {
+            const noteItems = cellEl.querySelectorAll('.note-item');
+            noteItems.forEach((ni, idx) => {
+              ni.classList.toggle('note-match', (idx + 1) === matchDigit && ni.textContent !== '');
+            });
           }
+        } else if (this.currentBoard[r][c] === 0) {
+          cellEl.querySelectorAll('.note-item.note-match').forEach(ni => ni.classList.remove('note-match'));
         }
       }
     }
@@ -695,8 +870,9 @@ class ArcadeSudokuGame {
       this.notes[r][c].clear(); // Clear notes for this cell
 
       // Auto remove this number from notes in same row/col/box
+      let removedPeers = [];
       if (this.settings.autoRemoveNotes) {
-        this.removeCandidateFromPeers(r, c, num);
+        removedPeers = this.removeCandidateFromPeers(r, c, num);
       }
 
       // Combo & Fever
@@ -712,17 +888,13 @@ class ArcadeSudokuGame {
       // Juice: Sound
       this.sound.playCorrect(this.combo);
 
-      // Juice: Visual FX
-      const rect = cellEl.getBoundingClientRect();
-      const boardRect = document.getElementById('board-container').getBoundingClientRect();
-      const x = rect.left - boardRect.left + rect.width / 2;
-      const y = rect.top - boardRect.top + rect.height / 2;
-
-      this.fx.cellBurst(x, y, this.combo);
-      this.fx.addFloatingText(x, y - 20, `+${points} ✨`, this.isFever ? '#ff5277' : '#ff7e67');
+      // Juice: Visual FX (relative to full-container canvas)
+      const pos = this.getCanvasPos(cellEl);
+      this.fx.cellBurst(pos.x, pos.y, this.combo);
+      this.fx.addFloatingText(pos.x, pos.y - 20, `+${points} ✨`, this.isFever ? '#ff5277' : '#ff7e67');
 
       if (this.combo >= 2) {
-        this.fx.addFloatingText(x, y - 44, `⭐ Combo x${this.combo}!`, '#ff6584', 16);
+        this.fx.addFloatingText(pos.x, pos.y - 44, `⭐ Combo x${this.combo}!`, '#ff6584', 16);
       }
 
       // Cat reaction
@@ -745,18 +917,22 @@ class ArcadeSudokuGame {
 
       // Update UI
       this.renderCellContent(r, c);
-      this.renderBoardHighlights();
       this.updateStatsUI();
-      this.updateKeypadCounts();
+      const counts = this.updateKeypadCounts();
+      if (counts[num] === 9) {
+        this.celebrateDigitCompletion(num);
+      }
+      this.renderBoardHighlights();
 
-      // Save History
+      // Save History (including removed peer notes for lossless undo)
       this.history.push({
         type: 'place',
         r,
         c,
         prevVal,
         newVal: num,
-        prevNotes
+        prevNotes,
+        removedPeers
       });
       this.updateUndoButton();
       this.saveProgress();
@@ -770,23 +946,19 @@ class ArcadeSudokuGame {
       this.mistakes++;
       this.breakCombo();
       this.sound.playError();
-      // Only local cell wobble, no full-screen jarring shake!
+
+      // Only local cell wobble + highlight conflicting existing peer cells
       cellEl.classList.add('error');
       setTimeout(() => cellEl.classList.remove('error'), 400);
+      this.flashConflicts(r, c, num);
 
-      this.setNekoMood('sad', '呜喵... 填错啦？摸摸头不要紧喵~ (=TェT=)');
+      this.setNekoMood('sad', '呜喵... 这一行/列/宫里有重复啦？再看看喵~ (=TェT=)');
 
-      const rect = cellEl.getBoundingClientRect();
-      const boardRect = document.getElementById('board-container').getBoundingClientRect();
-      this.fx.addFloatingText(
-        rect.left - boardRect.left + rect.width / 2,
-        rect.top - boardRect.top + rect.height / 2 - 20,
-        'Oops! 🐾',
-        '#ff6584',
-        18
-      );
+      const pos = this.getCanvasPos(cellEl);
+      this.fx.addFloatingText(pos.x, pos.y - 20, 'Oops! 🐾', '#ff6584', 18);
 
       this.updateMistakesDisplay();
+      this.saveProgress();
 
       // Check mistake limit
       if (this.settings.mistakeLimit && this.mistakes >= this.maxMistakes) {
@@ -795,32 +967,92 @@ class ArcadeSudokuGame {
     }
   }
 
-  // Remove candidate notes in peers
+  // Highlight conflicting cells containing the mistaken number
+  flashConflicts(r, c, num) {
+    const conflicts = new Set();
+    for (let i = 0; i < 9; i++) {
+      if (i !== c && this.currentBoard[r][i] === num) conflicts.add(`cell-${r}-${i}`);
+      if (i !== r && this.currentBoard[i][c] === num) conflicts.add(`cell-${i}-${c}`);
+    }
+    const boxR = Math.floor(r / 3) * 3;
+    const boxC = Math.floor(c / 3) * 3;
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        const rr = boxR + i;
+        const cc = boxC + j;
+        if ((rr !== r || cc !== c) && this.currentBoard[rr][cc] === num) {
+          conflicts.add(`cell-${rr}-${cc}`);
+        }
+      }
+    }
+    conflicts.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.classList.remove('conflict-flash');
+        void el.offsetWidth;
+        el.classList.add('conflict-flash');
+        setTimeout(() => el.classList.remove('conflict-flash'), 680);
+      }
+    });
+  }
+
+  // Celebrate completing all 9 instances of a digit
+  celebrateDigitCompletion(num) {
+    if (this.lockedNumber === num) {
+      this.setLockedNumber(null);
+    }
+    const btn = document.getElementById(`num-btn-${num}`);
+    if (btn) {
+      btn.classList.remove('just-completed');
+      void btn.offsetWidth;
+      btn.classList.add('just-completed');
+      setTimeout(() => btn.classList.remove('just-completed'), 600);
+
+      if (this.fx) {
+        const pos = this.getCanvasPos(btn);
+        this.fx.cellBurst(pos.x, pos.y, 4);
+        this.fx.addFloatingText(pos.x, pos.y - 26, `数字 ${num} 集齐! ✨`, '#4cd79b', 16);
+      }
+    }
+    this.sound.playDigitComplete();
+    this.setNekoMood('excited', `哇！全部 9 个数字 ${num} 都集齐啦喵~ 🎉`);
+  }
+
+  // Remove candidate notes in peers and return removed cell coords
   removeCandidateFromPeers(r, c, num) {
+    const removed = [];
+    const seen = new Set();
+    const tryDelete = (rr, cc) => {
+      const key = `${rr}-${cc}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (this.notes[rr][cc].delete(num)) {
+        this.renderCellContent(rr, cc);
+        removed.push({ r: rr, c: cc });
+      }
+    };
+
     const boxR = Math.floor(r / 3) * 3;
     const boxC = Math.floor(c / 3) * 3;
 
     for (let i = 0; i < 9; i++) {
-      this.notes[r][i].delete(num);
-      this.renderCellContent(r, i);
-
-      this.notes[i][c].delete(num);
-      this.renderCellContent(i, c);
+      tryDelete(r, i);
+      tryDelete(i, c);
     }
 
     for (let i = 0; i < 3; i++) {
       for (let j = 0; j < 3; j++) {
-        this.notes[boxR + i][boxC + j].delete(num);
-        this.renderCellContent(boxR + i, boxC + j);
+        tryDelete(boxR + i, boxC + j);
       }
     }
+    return removed;
   }
 
   // Check Row / Col / Box completions
   checkLineCompletions(r, c) {
     const comp = this.engine.checkCompletions(this.currentBoard, r, c);
     const boardEl = document.getElementById('board-container');
-    const bRect = boardEl.getBoundingClientRect();
+    const cRect = this.fx.canvas.getBoundingClientRect();
 
     let clearsCount = 0;
 
@@ -829,8 +1061,8 @@ class ArcadeSudokuGame {
       const firstCell = document.getElementById(`cell-${r}-0`).getBoundingClientRect();
       const lastCell = document.getElementById(`cell-${r}-8`).getBoundingClientRect();
       this.fx.lineLaser('row', {
-        x: firstCell.left - bRect.left,
-        y: firstCell.top - bRect.top,
+        x: firstCell.left - cRect.left,
+        y: firstCell.top - cRect.top,
         width: lastCell.right - firstCell.left,
         height: firstCell.height
       });
@@ -841,8 +1073,8 @@ class ArcadeSudokuGame {
       const firstCell = document.getElementById(`cell-0-${c}`).getBoundingClientRect();
       const lastCell = document.getElementById(`cell-8-${c}`).getBoundingClientRect();
       this.fx.lineLaser('col', {
-        x: firstCell.left - bRect.left,
-        y: firstCell.top - bRect.top,
+        x: firstCell.left - cRect.left,
+        y: firstCell.top - cRect.top,
         width: firstCell.width,
         height: lastCell.bottom - firstCell.top
       });
@@ -855,8 +1087,8 @@ class ArcadeSudokuGame {
       const tl = document.getElementById(`cell-${bR}-${bC}`).getBoundingClientRect();
       const br = document.getElementById(`cell-${bR + 2}-${bC + 2}`).getBoundingClientRect();
       this.fx.boxPulse({
-        x: tl.left - bRect.left,
-        y: tl.top - bRect.top,
+        x: tl.left - cRect.left,
+        y: tl.top - cRect.top,
         width: br.right - tl.left,
         height: br.bottom - tl.top
       });
@@ -868,11 +1100,11 @@ class ArcadeSudokuGame {
       this.sound.playLineClear(clearsCount > 1);
       this.sound.playCatMeow();
       this.setNekoMood('excited', `整行消除！大丰收小鱼干 +${bonus} 🐟✨`);
-      // Gentle micro-pulse on board only, never jarring full-screen shake
-      this.fx.shake(document.getElementById('board-container'), 'sm');
+      this.fx.shake(boardEl, 'sm');
 
+      const boardCenter = this.getCanvasPos(boardEl);
       const label = clearsCount > 1 ? `🌈 MULTI CLEAR! +${bonus} 🌈` : `✨ CLEAR! +${bonus} ✨`;
-      this.fx.addFloatingText(bRect.width / 2, bRect.height / 2, label, '#ff5277', 24);
+      this.fx.addFloatingText(boardCenter.x, boardCenter.y, label, '#ff5277', 24);
     }
   }
 
@@ -1006,6 +1238,15 @@ class ArcadeSudokuGame {
     if (last.type === 'place' || last.type === 'erase') {
       this.currentBoard[r][c] = last.prevVal;
       this.notes[r][c] = new Set(last.prevNotes);
+      // Restore peer notes that were auto-removed when placing
+      if (last.type === 'place' && Array.isArray(last.removedPeers)) {
+        last.removedPeers.forEach(({ r: pr, c: pc }) => {
+          if (this.currentBoard[pr][pc] === 0) {
+            this.notes[pr][pc].add(last.newVal);
+            this.renderCellContent(pr, pc);
+          }
+        });
+      }
     } else if (last.type === 'note') {
       this.notes[r][c] = new Set(last.prevNotes);
     }
@@ -1013,6 +1254,7 @@ class ArcadeSudokuGame {
     this.sound.playTap();
     this.selectCell(r, c);
     this.renderCellContent(r, c);
+    this.renderBoardHighlights();
     this.updateKeypadCounts();
     this.updateUndoButton();
     this.saveProgress();
@@ -1067,7 +1309,7 @@ class ArcadeSudokuGame {
     }
   }
 
-  // Keypad Remaining Counts
+  // Keypad Remaining Counts (returns counts array)
   updateKeypadCounts() {
     const counts = new Uint8Array(10);
     for (let r = 0; r < 9; r++) {
@@ -1083,6 +1325,7 @@ class ArcadeSudokuGame {
       if (countEl) countEl.textContent = remaining > 0 ? remaining : '✓';
       if (btnEl) btnEl.classList.toggle('completed', remaining === 0);
     }
+    return counts;
   }
 
   // Stats UI
@@ -1108,14 +1351,35 @@ class ArcadeSudokuGame {
     }
   }
 
+  recordVictory() {
+    this.stats.totalWins = (this.stats.totalWins || 0) + 1;
+    this.stats.totalScore = (this.stats.totalScore || 0) + this.score;
+    this.stats.bestCombo = Math.max(this.stats.bestCombo || 0, this.maxCombo);
+
+    if (!this.stats.bestByDiff) this.stats.bestByDiff = {};
+    const prev = this.stats.bestByDiff[this.difficulty] || { wins: 0, bestTime: null, bestScore: 0 };
+
+    const isNewRecord = prev.bestTime === null || this.timer < prev.bestTime || this.score > prev.bestScore;
+    this.stats.bestByDiff[this.difficulty] = {
+      wins: prev.wins + 1,
+      bestTime: prev.bestTime === null ? this.timer : Math.min(prev.bestTime, this.timer),
+      bestScore: Math.max(prev.bestScore, this.score)
+    };
+    this.saveStats();
+    return isNewRecord;
+  }
+
   // Game Victory
   handleGameVictory() {
     this.isGameOver = true;
+    this.setLockedNumber(null);
     localStorage.removeItem('arcade_sudoku_progress');
     if (this.timerInterval) clearInterval(this.timerInterval);
     if (this.comboTimer) clearInterval(this.comboTimer);
 
-    // Audio & Confetti
+    const isNewRecord = this.recordVictory();
+
+    // Audio & Full-Screen Confetti
     this.sound.playVictory();
     this.sound.playCatMeow();
     this.setNekoMood('excited', '哇啊啊！全部解开啦！你是最棒的数独大师喵！🎉(ฅ^ω^ฅ)');
@@ -1127,30 +1391,78 @@ class ArcadeSudokuGame {
     document.getElementById('v-combo').textContent = `x${this.maxCombo}`;
     document.getElementById('v-diff').textContent = this.engine.DIFFICULTIES[this.difficulty].label;
 
+    const recordBadge = document.getElementById('v-new-record');
+    if (recordBadge) {
+      recordBadge.style.display = isNewRecord ? 'inline-block' : 'none';
+    }
+
     setTimeout(() => {
       document.getElementById('modal-victory').classList.add('open');
     }, 800);
   }
 
-  // Game Over
+  // Game Over (Cute Kawaii Modal instead of native alert!)
   handleGameOver() {
     this.isGameOver = true;
-    if (this.timerInterval) clearInterval(this.timerInterval);
-    alert('错误已达上限！点击确定重新开始一局。');
-    this.startNewGame(this.difficulty);
+    this.isPaused = true;
+    if (this.comboTimer) clearInterval(this.comboTimer);
+    localStorage.removeItem('arcade_sudoku_progress');
+    document.getElementById('modal-gameover').classList.add('open');
   }
 
-  // Modals management
+  handleReviveGame() {
+    this.mistakes = 0;
+    this.isGameOver = false;
+    this.isPaused = false;
+    this.updateMistakesDisplay();
+    this.saveProgress();
+    this.closeModals();
+    this.sound.playCatMeow();
+    this.setNekoMood('happy', '💖 满血复活！银渐层喵酱帮你恢复了 3 颗红心喵~');
+  }
+
+  // Modals management (auto-pauses timer while open!)
+  openStatsModal() {
+    this.isPaused = true;
+    document.getElementById('s-total-wins').textContent = this.stats.totalWins || 0;
+    document.getElementById('s-total-score').textContent = (this.stats.totalScore || 0).toLocaleString();
+    document.getElementById('s-best-combo').textContent = `x${this.stats.bestCombo || 0}`;
+
+    const listEl = document.getElementById('stats-diff-list');
+    if (listEl) {
+      listEl.innerHTML = '';
+      Object.entries(this.engine.DIFFICULTIES).forEach(([key, cfg]) => {
+        const rec = this.stats.bestByDiff?.[key];
+        const timeStr = rec && rec.bestTime !== null ? `⏱ ${this.formatTime(rec.bestTime)}` : '⏱ --:--';
+        const scoreStr = rec && rec.bestScore ? `🐟 ${rec.bestScore.toLocaleString()}` : '🐟 0';
+        const row = document.createElement('div');
+        row.className = 'stats-diff-row';
+        row.innerHTML = `
+          <span class="stats-diff-name">${cfg.label}</span>
+          <span class="stats-diff-metric">${timeStr}</span>
+          <span class="stats-diff-metric">${scoreStr}</span>
+        `;
+        listEl.appendChild(row);
+      });
+    }
+    document.getElementById('modal-stats').classList.add('open');
+  }
+
   openDifficultyModal() {
+    this.isPaused = true;
     document.getElementById('modal-difficulty').classList.add('open');
   }
 
   openSettingsModal() {
+    this.isPaused = true;
     document.getElementById('modal-settings').classList.add('open');
   }
 
   closeModals() {
     document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('open'));
+    if (!this.isGameOver) {
+      this.isPaused = false;
+    }
   }
 }
 
