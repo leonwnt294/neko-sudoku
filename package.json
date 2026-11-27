@@ -1,0 +1,13 @@
+{
+  "name": "neko-sudoku",
+  "version": "1.0.0",
+  "description": "Kawaii Silver-Shaded Cat PWA Sudoku Game",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node build.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

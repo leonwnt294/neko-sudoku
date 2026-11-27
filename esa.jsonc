@@ -1,0 +1,8 @@
+{
+  "name": "neko-sudoku",
+  "buildCommand": "node build.js",
+  "assets": {
+    "directory": "./dist",
+    "notFoundStrategy": "singlePageApplication"
+  }
+}
