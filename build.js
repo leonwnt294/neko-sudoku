@@ -10,6 +10,7 @@ const PUBLIC_FILES = [
   'sudoku.js',
   'audio.js',
   'fx.js',
+  'catalog.js',
   'game.js',
   'manifest.json',
   'sw.js',

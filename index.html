@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="silver">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -16,6 +16,7 @@
 <body>
   <div id="game-container" class="game-container">
     <canvas id="fx-canvas" class="fx-canvas"></canvas>
+
     <!-- Top Header -->
     <header class="top-header">
       <div class="brand-badge">🐾 喵趣数独</div>
@@ -23,6 +24,10 @@
         <span id="current-diff-label">中等</span> ▾
       </button>
       <div class="top-icons">
+        <button id="btn-daily" class="icon-btn" title="每日喵题">
+          📅<span id="daily-dot" class="daily-dot" style="display:none;"></span>
+        </button>
+        <button id="btn-shop" class="icon-btn" title="喵酱小铺">🛍️</button>
         <button id="btn-stats" class="icon-btn" title="战绩统计">🏆</button>
         <button id="btn-qr" class="icon-btn" title="手机扫码畅玩">📱</button>
         <button id="btn-toggle-sound" class="icon-btn active" title="音乐开关">🎵</button>
@@ -30,94 +35,16 @@
       </div>
     </header>
 
-    <!-- Neko Companion Bar (二次元银渐层猫咪伴侣) -->
+    <!-- Neko Companion Bar -->
     <section class="neko-bar" id="neko-bar">
-      <div class="neko-avatar-wrapper" id="neko-avatar-btn" title="摸摸银渐层小猫">
-        <svg class="silver-cat-svg" viewBox="0 0 120 120" width="100%" height="100%">
-          <defs>
-            <radialGradient id="furGrad" cx="50%" cy="45%" r="55%">
-              <stop offset="60%" stop-color="#ffffff"/>
-              <stop offset="85%" stop-color="#f1f5f9"/>
-              <stop offset="100%" stop-color="#cbd5e1"/>
-            </radialGradient>
-            <linearGradient id="silverShading" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stop-color="#64748b" stop-opacity="0.35"/>
-              <stop offset="60%" stop-color="#94a3b8" stop-opacity="0.15"/>
-              <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0"/>
-            </linearGradient>
-            <radialGradient id="emeraldEye" cx="42%" cy="38%" r="60%">
-              <stop offset="0%" stop-color="#34d399"/>
-              <stop offset="60%" stop-color="#10b981"/>
-              <stop offset="100%" stop-color="#047857"/>
-            </radialGradient>
-          </defs>
-
-          <!-- Ears -->
-          <!-- Left Ear -->
-          <path d="M 22 46 C 14 26 26 8 42 18 C 45 28 42 42 36 50 Z" fill="#e2e8f0" stroke="#475569" stroke-width="2"/>
-          <path d="M 25 40 C 20 28 28 15 37 20 C 39 28 38 35 34 41 Z" fill="#fecdd3"/>
-          <path d="M 26 12 Q 34 6 42 18" stroke="#334155" stroke-width="3" fill="none" stroke-linecap="round"/>
-
-          <!-- Right Ear -->
-          <path d="M 98 46 C 106 26 94 8 78 18 C 75 28 78 42 84 50 Z" fill="#e2e8f0" stroke="#475569" stroke-width="2"/>
-          <path d="M 95 40 C 100 28 92 15 83 20 C 81 28 82 35 86 41 Z" fill="#fecdd3"/>
-          <path d="M 94 12 Q 86 6 78 18" stroke="#334155" stroke-width="3" fill="none" stroke-linecap="round"/>
-
-          <!-- Chubby Head & Cheeks (银渐层发腮大脸) -->
-          <ellipse cx="60" cy="65" rx="46" ry="38" fill="url(#furGrad)" stroke="#94a3b8" stroke-width="2"/>
-
-          <!-- Forehead Shading -->
-          <ellipse cx="60" cy="40" rx="26" ry="13" fill="url(#silverShading)"/>
-          <path d="M 54 30 Q 60 26 66 30 M 50 36 Q 60 32 70 36" stroke="#94a3b8" stroke-width="1.8" fill="none" stroke-linecap="round" opacity="0.6"/>
-
-          <!-- Blush -->
-          <ellipse cx="26" cy="72" rx="9" ry="5" fill="#ff7e67" opacity="0.45"/>
-          <ellipse cx="94" cy="72" rx="9" ry="5" fill="#ff7e67" opacity="0.45"/>
-
-          <!-- Eyes Group (Emerald Jewel Eyes with Black Eyeliner) -->
-          <g id="svg-neko-eyes">
-            <!-- Left Eye -->
-            <g id="left-eye-group">
-              <ellipse cx="40" cy="58" rx="12" ry="13" fill="#1e293b"/>
-              <ellipse cx="40" cy="58" rx="10.5" ry="11.5" fill="url(#emeraldEye)"/>
-              <ellipse cx="40" cy="58" rx="4.5" ry="7.5" fill="#064e3b"/>
-              <circle cx="36" cy="53" r="4.2" fill="#ffffff"/>
-              <circle cx="44" cy="63" r="2" fill="#ffffff"/>
-            </g>
-            <!-- Right Eye -->
-            <g id="right-eye-group">
-              <ellipse cx="80" cy="58" rx="12" ry="13" fill="#1e293b"/>
-              <ellipse cx="80" cy="58" rx="10.5" ry="11.5" fill="url(#emeraldEye)"/>
-              <ellipse cx="80" cy="58" rx="4.5" ry="7.5" fill="#064e3b"/>
-              <circle cx="76" cy="53" r="4.2" fill="#ffffff"/>
-              <circle cx="84" cy="63" r="2" fill="#ffffff"/>
-            </g>
-          </g>
-
-          <!-- Muzzle & Nose -->
-          <ellipse cx="60" cy="74" rx="14" ry="9" fill="#ffffff"/>
-          <path d="M 56 68 L 64 68 Q 60 73 56 68 Z" fill="#fb7185" stroke="#1e293b" stroke-width="1.5" stroke-linejoin="round"/>
-          <path id="svg-neko-mouth" d="M 53 74 Q 57 77 60 74 Q 63 77 67 74" fill="none" stroke="#334155" stroke-width="2" stroke-linecap="round"/>
-
-          <!-- Whiskers -->
-          <path d="M 24 70 L 10 68 M 24 74 L 8 75 M 24 78 L 11 81" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" opacity="0.75"/>
-          <path d="M 96 70 L 110 68 M 96 74 L 112 75 M 96 78 L 109 81" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" opacity="0.75"/>
-
-          <!-- Little Paws with Pink Paw Beans -->
-          <g transform="translate(42, 92)">
-            <ellipse cx="0" cy="4" rx="9" ry="6.5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-            <ellipse cx="0" cy="4" rx="4.5" ry="3.5" fill="#fda4af"/>
-          </g>
-          <g transform="translate(78, 92)">
-            <ellipse cx="0" cy="4" rx="9" ry="6.5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-            <ellipse cx="0" cy="4" rx="4.5" ry="3.5" fill="#fda4af"/>
-          </g>
-        </svg>
+      <div class="neko-avatar-wrapper" id="neko-avatar-btn" title="摸摸陪玩喵酱">
+        <!-- SVG dynamically rendered by game.js according to equipped cat theme -->
       </div>
       <div class="neko-bubble" id="neko-bubble">
         <span class="bubble-tail"></span>
         <span id="neko-dialogue">喵~ 银渐层喵酱为你加油喵！🐾</span>
       </div>
+      <div id="neko-toy-slot" class="neko-toy-slot empty" title="猫窝小摆件（点击互动或前往小铺）">➕</div>
     </section>
 
     <!-- Stats & Combo Widget -->
@@ -129,7 +56,7 @@
 
       <div class="combo-widget">
         <div id="combo-text" class="combo-text">⭐ COMBO x0</div>
-        <div class="combo-meter-bg">
+        <div id="combo-meter-bg" class="combo-meter-bg">
           <div id="combo-meter-fill" class="combo-meter-fill"></div>
         </div>
       </div>
@@ -165,11 +92,18 @@
         <span class="btn-label">便签</span>
       </button>
 
-      <button id="btn-hint" class="action-btn" title="智能提示">
+      <button id="btn-hint" class="action-btn" title="两段式魔法提示">
         <span class="btn-icon">✨</span>
-        <span class="btn-label">魔法</span>
+        <span id="hint-label" class="btn-label">魔法</span>
+        <span id="hint-badge" class="action-badge free">免费</span>
       </button>
     </section>
+
+    <!-- Lightweight Fast-Fill Strip -->
+    <div class="fast-mode-strip">
+      <button id="btn-fast-lock" class="fast-lock-pill" title="切换数字连填锁定状态">🔓 连填: 关</button>
+      <span class="fast-hint-text">长按数字键可锁定连填</span>
+    </div>
 
     <!-- Numeric Keypad 1-9 -->
     <section class="keypad-container" id="keypad">
@@ -209,10 +143,14 @@
         <span class="num-val">9</span>
         <span class="num-count" id="num-count-9"></span>
       </button>
+      <button class="num-btn keypad-erase-btn" id="num-btn-erase" title="擦除当前格">
+        <span class="num-val">🧽</span>
+        <span class="num-count">擦除</span>
+      </button>
     </section>
   </div>
 
-  <!-- Modal: Phone QR Code -->
+  <!-- Modal: Phone QR Code (DO NOT MODIFY LOGIC) -->
   <div id="modal-qr" class="modal-backdrop">
     <div class="modal-card" style="text-align: center;">
       <h2 class="modal-title">📱 手机随时玩</h2>
@@ -230,10 +168,14 @@
     </div>
   </div>
 
-  <!-- Modal: Difficulty Selector -->
+  <!-- Modal: Difficulty Selector + Daily Challenge -->
   <div id="modal-difficulty" class="modal-backdrop">
     <div class="modal-card">
       <h2 class="modal-title">选择关卡难度</h2>
+      <button id="btn-daily-entry" class="btn-daily-banner">
+        <span>📅 每日喵题（今日固定挑战）</span>
+        <span id="daily-entry-status">首通 +100 🐟</span>
+      </button>
       <div style="display: flex; flex-direction: column; gap: 8px;">
         <button class="btn-secondary diff-opt" data-diff="beginner">🌱 萌新模式 (48个提示数字)</button>
         <button class="btn-secondary diff-opt" data-diff="easy">⭐ 轻松简单 (40个提示数字)</button>
@@ -241,7 +183,26 @@
         <button class="btn-secondary diff-opt" data-diff="hard">⚡ 稍有挑战 (28个提示数字)</button>
         <button class="btn-secondary diff-opt" data-diff="expert">👑 烧脑大师 (24个提示数字)</button>
       </div>
-      <button id="close-diff-modal" class="btn-secondary" style="margin-top: 6px;">返回游戏</button>
+      <button id="close-diff-modal" class="btn-secondary" style="margin-top: 4px;">返回游戏</button>
+    </div>
+  </div>
+
+  <!-- Modal: Neko Shop (陪玩喵酱 & 猫窝小摆件) -->
+  <div id="modal-shop" class="modal-backdrop">
+    <div class="modal-card">
+      <h2 class="modal-title">🛍️ 喵酱小铺</h2>
+      <div class="shop-header-bar">
+        <span>当前小鱼干余额</span>
+        <span id="shop-fish-balance" style="color: var(--candy-pink-deep); font-size: 16px;">0 🐟</span>
+      </div>
+      <div class="shop-tabs">
+        <button id="shop-tab-cats" class="shop-tab active">🐱 陪玩喵酱</button>
+        <button id="shop-tab-toys" class="shop-tab">🧶 猫窝小摆件</button>
+      </div>
+      <div id="shop-list" class="shop-grid">
+        <!-- Populated dynamically by game.js -->
+      </div>
+      <button id="close-shop-modal" class="btn-secondary">返回游戏</button>
     </div>
   </div>
 
@@ -264,7 +225,7 @@
       <div class="setting-row">
         <div class="setting-info">
           <span class="setting-name">同数字全盘点亮</span>
-          <span class="setting-desc">点选数字时点亮棋盘内相同数字</span>
+          <span class="setting-desc">点选数字时点亮棋盘内相同数字及便签</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="set-same" checked>
@@ -298,7 +259,7 @@
     </div>
   </div>
 
-  <!-- Modal: Stats & Records -->
+  <!-- Modal: Stats, Records & Daily Calendar -->
   <div id="modal-stats" class="modal-backdrop">
     <div class="modal-card">
       <h2 class="modal-title">🏆 喵酱荣誉殿堂</h2>
@@ -309,13 +270,32 @@
         </div>
         <div class="v-stat">
           <span id="s-total-score" class="v-stat-val" style="color: var(--candy-coral);">0</span>
-          <span class="v-stat-label">总小鱼干</span>
+          <span class="v-stat-label">累计小鱼干</span>
         </div>
         <div class="v-stat">
           <span id="s-best-combo" class="v-stat-val" style="color: var(--candy-purple);">x0</span>
           <span class="v-stat-label">最高连击</span>
         </div>
       </div>
+
+      <!-- Monthly Daily Check-in Calendar -->
+      <div class="calendar-section">
+        <div class="calendar-header">
+          <span id="calendar-month-label">📅 每日喵题打卡</span>
+          <span id="calendar-streak-label" style="color: var(--candy-coral);">🔥 连续打卡: 0 天</span>
+        </div>
+        <div class="calendar-weekdays">
+          <span class="calendar-weekday">一</span>
+          <span class="calendar-weekday">二</span>
+          <span class="calendar-weekday">三</span>
+          <span class="calendar-weekday">四</span>
+          <span class="calendar-weekday">五</span>
+          <span class="calendar-weekday">六</span>
+          <span class="calendar-weekday">日</span>
+        </div>
+        <div id="stats-calendar-grid" class="calendar-grid" style="margin-top: 4px;"></div>
+      </div>
+
       <div id="stats-diff-list" class="stats-diff-list">
         <!-- Populated dynamically by game.js -->
       </div>
@@ -327,11 +307,11 @@
   <div id="modal-gameover" class="modal-backdrop">
     <div class="modal-card" style="text-align: center;">
       <h2 class="modal-title" style="color: var(--candy-pink-deep);">💔 红心用完啦喵~</h2>
-      <p style="color: var(--text-muted); font-size: 13px; line-height: 1.5;">
-        银渐层喵酱抱抱你！别灰心，要满血复活继续解开这一局，还是重新开一盘？
+      <p id="gameover-desc" style="color: var(--text-muted); font-size: 13px; line-height: 1.5;">
+        银渐层喵酱抱抱你！花费 50 条小鱼干即可满血复活继续本局哦~
       </p>
       <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 6px;">
-        <button id="btn-revive-game" class="btn-primary">💖 满血复活继续玩</button>
+        <button id="btn-revive-game" class="btn-primary">💖 满血复活继续玩 (50 🐟)</button>
         <button id="btn-restart-game" class="btn-secondary">🔄 重新开始一局</button>
       </div>
     </div>
@@ -342,12 +322,12 @@
     <div class="modal-card" style="text-align: center;">
       <h2 class="modal-title victory">🎉 通关啦！太棒了！</h2>
       <div id="v-new-record" class="new-record-badge" style="display:none;">🏆 刷新个人最佳纪录！</div>
-      <p style="color: var(--text-muted); font-size: 13px;">完美解开谜题，智慧值 +100 ✨</p>
+      <p id="v-subtitle" style="color: var(--text-muted); font-size: 13px;">完美解开谜题，智慧值 +100 ✨</p>
       
       <div class="victory-stats">
         <div class="v-stat">
           <span id="v-score" class="v-stat-val" style="color: var(--candy-pink);">0</span>
-          <span class="v-stat-label">总得分</span>
+          <span class="v-stat-label">本局小鱼干</span>
         </div>
         <div class="v-stat">
           <span id="v-time" class="v-stat-val">00:00</span>
@@ -359,7 +339,7 @@
         </div>
         <div class="v-stat">
           <span id="v-diff" class="v-stat-val">中等</span>
-          <span class="v-stat-label">难度</span>
+          <span class="v-stat-label">模式</span>
         </div>
       </div>
 
@@ -371,6 +351,7 @@
   <script src="sudoku.js"></script>
   <script src="audio.js"></script>
   <script src="fx.js"></script>
+  <script src="catalog.js"></script>
   <script src="game.js"></script>
   <script>
     if ('serviceWorker' in navigator) {

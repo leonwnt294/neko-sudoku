@@ -20,16 +20,25 @@ class ArcadeSudokuGame {
     this.selectedCell = null; // { r, c }
     this.isNotesMode = false;
     this.lockedNumber = null; // Rapid-fill locked digit (1-9)
-    this.lastKeypadTap = { num: 0, time: 0 };
+    this.lastTappedDigit = 1;
     this.longPressTimer = null;
     this.longPressTriggered = false;
+    this.rewardedCells = new Set();
+    this.rewardedUnits = new Set();
+
+    this.equippedCat = 'silver';
+    this.shopTab = 'cats';
+    this.hintsUsedThisGame = 0;
+    this.pendingHint = null;
+    this.isDailyGame = false;
+    this.dailyDate = null;
 
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this.comboTimer = null;
     this.comboTimeLeft = 0;
-    this.COMBO_DURATION = 4.5; // Seconds to chain combo
+    this.COMBO_DURATION = 10; // 10s soft decay window
     this.isFever = false;
 
     this.mistakes = 0;
@@ -49,6 +58,7 @@ class ArcadeSudokuGame {
     };
 
     this.stats = this.loadStats();
+    this.equippedCat = this.stats.equippedCat || 'silver';
     this.loadSettings();
     this.initDOM();
 
@@ -78,13 +88,40 @@ class ArcadeSudokuGame {
     const defaultStats = {
       totalWins: 0,
       totalScore: 0,
+      fishBalance: 0,
       bestCombo: 0,
-      bestByDiff: {}
+      bestByDiff: {},
+      unlockedCats: ['silver'],
+      equippedCat: 'silver',
+      unlockedToys: [],
+      equippedToy: null,
+      dailyCompletedDates: []
     };
     const saved = localStorage.getItem('neko_sudoku_stats');
     if (saved) {
       try {
-        return { ...defaultStats, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        const merged = { ...defaultStats, ...parsed };
+        // Backwards compatibility with legacy neko_sudoku_stats lacking fishBalance/shop fields
+        if (parsed.fishBalance === undefined) {
+          merged.fishBalance = typeof parsed.totalScore === 'number' ? parsed.totalScore : 0;
+        }
+        if (!Array.isArray(merged.unlockedCats) || !merged.unlockedCats.includes('silver')) {
+          merged.unlockedCats = ['silver', ...(Array.isArray(merged.unlockedCats) ? merged.unlockedCats : [])];
+        }
+        if (!merged.unlockedCats.includes(merged.equippedCat)) {
+          merged.equippedCat = 'silver';
+        }
+        if (!Array.isArray(merged.unlockedToys)) {
+          merged.unlockedToys = [];
+        }
+        if (merged.equippedToy && !merged.unlockedToys.includes(merged.equippedToy)) {
+          merged.equippedToy = null;
+        }
+        if (!Array.isArray(merged.dailyCompletedDates)) {
+          merged.dailyCompletedDates = [];
+        }
+        return merged;
       } catch (e) {}
     }
     return defaultStats;
@@ -92,6 +129,23 @@ class ArcadeSudokuGame {
 
   saveStats() {
     localStorage.setItem('neko_sudoku_stats', JSON.stringify(this.stats));
+  }
+
+  earnFish(amount) {
+    if (!amount || amount <= 0) return;
+    this.score += amount;
+    this.stats.fishBalance = (this.stats.fishBalance || 0) + amount;
+    this.stats.totalScore = (this.stats.totalScore || 0) + amount;
+    this.saveStats();
+  }
+
+  spendFish(amount) {
+    if (amount <= 0) return true;
+    if ((this.stats.fishBalance || 0) < amount) return false;
+    this.stats.fishBalance -= amount;
+    this.saveStats();
+    this.updateStatsUI();
+    return true;
   }
 
   formatTime(secs) {
@@ -120,21 +174,33 @@ class ArcadeSudokuGame {
       this.fx = new FXEngine(canvas);
     }
 
+    // Apply equipped cat theme, avatar SVG, cozy nest toy & daily indicator
+    this.applyCatTheme(this.equippedCat);
+    this.renderToySlot();
+    this.updateDailyIndicators();
+
     // Bind Action Buttons
     document.getElementById('btn-undo').addEventListener('click', () => this.handleUndo());
     document.getElementById('btn-erase').addEventListener('click', () => this.handleErase());
+    document.getElementById('num-btn-erase')?.addEventListener('click', () => this.handleErase());
     document.getElementById('btn-notes').addEventListener('click', () => this.toggleNotesMode());
     document.getElementById('btn-hint').addEventListener('click', () => this.handleHint());
+    document.getElementById('btn-fast-lock')?.addEventListener('click', () => this.toggleFastLockButton());
 
-    // Bind Number Keypad (1-9) with tap, double-tap & long-press lock
+    // Bind Number Keypad (1-9) with single-tap & 380ms long-press lock
     for (let i = 1; i <= 9; i++) {
       const btn = document.getElementById(`num-btn-${i}`);
       if (btn) {
-        btn.addEventListener('pointerdown', () => {
+        btn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+        btn.addEventListener('pointerdown', (e) => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
           this.longPressTriggered = false;
           if (this.longPressTimer) clearTimeout(this.longPressTimer);
           this.longPressTimer = setTimeout(() => {
+            this.longPressTimer = null;
             this.longPressTriggered = true;
+            this.sound.vibrate(14);
             this.toggleNumberLock(i);
           }, 380);
         });
@@ -154,7 +220,6 @@ class ArcadeSudokuGame {
             this.longPressTriggered = false;
             return;
           }
-          const now = Date.now();
           if (this.lockedNumber === i) {
             // Tapping already-locked number unlocks it
             this.setLockedNumber(null);
@@ -162,13 +227,7 @@ class ArcadeSudokuGame {
             this.setNekoMood('normal', '已解除数字锁定喵~ 🐾');
             return;
           }
-          if (this.lastKeypadTap.num === i && now - this.lastKeypadTap.time < 320) {
-            // Double tap locks the number
-            this.lastKeypadTap = { num: 0, time: 0 };
-            this.toggleNumberLock(i);
-            return;
-          }
-          this.lastKeypadTap = { num: i, time: now };
+          this.lastTappedDigit = i;
           this.handleNumberInput(i);
         });
       }
@@ -176,14 +235,20 @@ class ArcadeSudokuGame {
 
     // Top Header Buttons
     document.getElementById('btn-new-game').addEventListener('click', () => this.openDifficultyModal());
+    document.getElementById('btn-daily')?.addEventListener('click', () => {
+      this.sound.playTap();
+      this.startDailyGame();
+    });
+    document.getElementById('btn-shop')?.addEventListener('click', () => this.openShopModal('cats'));
     document.getElementById('btn-settings').addEventListener('click', () => this.openSettingsModal());
     document.getElementById('btn-stats')?.addEventListener('click', () => this.openStatsModal());
     
-    // Neko Cat Avatar Interaction
+    // Neko Cat Avatar & Cozy Toy Interaction
     const nekoBtn = document.getElementById('neko-avatar-btn');
     if (nekoBtn) {
       nekoBtn.addEventListener('click', () => this.handleNekoClick());
     }
+    document.getElementById('neko-toy-slot')?.addEventListener('click', () => this.handleToyClick());
 
     const qrBtn = document.getElementById('btn-qr');
     if (qrBtn) {
@@ -232,6 +297,9 @@ class ArcadeSudokuGame {
 
     // Modals
     document.getElementById('close-diff-modal').addEventListener('click', () => this.closeModals());
+    document.getElementById('close-shop-modal')?.addEventListener('click', () => this.closeModals());
+    document.getElementById('shop-tab-cats')?.addEventListener('click', () => this.switchShopTab('cats'));
+    document.getElementById('shop-tab-toys')?.addEventListener('click', () => this.switchShopTab('toys'));
     document.getElementById('close-settings-modal').addEventListener('click', () => this.closeModals());
     document.getElementById('close-stats-modal')?.addEventListener('click', () => this.closeModals());
     document.getElementById('btn-play-again').addEventListener('click', () => {
@@ -241,7 +309,15 @@ class ArcadeSudokuGame {
     document.getElementById('btn-revive-game')?.addEventListener('click', () => this.handleReviveGame());
     document.getElementById('btn-restart-game')?.addEventListener('click', () => {
       this.closeModals();
-      this.startNewGame(this.difficulty);
+      if (this.isDailyGame) {
+        this.startDailyGame();
+      } else {
+        this.startNewGame(this.difficulty);
+      }
+    });
+    document.getElementById('btn-daily-entry')?.addEventListener('click', () => {
+      this.closeModals();
+      this.startDailyGame();
     });
 
     // Difficulty Options in Modal
@@ -343,6 +419,42 @@ class ArcadeSudokuGame {
     };
   }
 
+  toggleFastLockButton() {
+    if (this.isGameOver) return;
+    if (this.lockedNumber !== null) {
+      this.setLockedNumber(null);
+      this.sound.playTap();
+      this.setNekoMood('normal', '已解除数字锁定喵~ 🐾');
+      return;
+    }
+
+    // Prefer selected cell's digit if uncompleted, otherwise lastTappedDigit or first incomplete digit
+    let candidate = null;
+    if (this.selectedCell) {
+      const selVal = this.currentBoard[this.selectedCell.r][this.selectedCell.c];
+      if (selVal >= 1 && selVal <= 9) {
+        const btn = document.getElementById(`num-btn-${selVal}`);
+        if (btn && !btn.classList.contains('completed')) candidate = selVal;
+      }
+    }
+    if (!candidate && this.lastTappedDigit) {
+      const btn = document.getElementById(`num-btn-${this.lastTappedDigit}`);
+      if (btn && !btn.classList.contains('completed')) candidate = this.lastTappedDigit;
+    }
+    if (!candidate) {
+      for (let i = 1; i <= 9; i++) {
+        const btn = document.getElementById(`num-btn-${i}`);
+        if (btn && !btn.classList.contains('completed')) {
+          candidate = i;
+          break;
+        }
+      }
+    }
+    if (candidate) {
+      this.toggleNumberLock(candidate);
+    }
+  }
+
   toggleNumberLock(num) {
     const btn = document.getElementById(`num-btn-${num}`);
     if (btn && btn.classList.contains('completed')) return;
@@ -363,35 +475,82 @@ class ArcadeSudokuGame {
       const btn = document.getElementById(`num-btn-${i}`);
       if (btn) btn.classList.toggle('locked', i === num);
     }
+    const pill = document.getElementById('btn-fast-lock');
+    if (pill) {
+      pill.classList.toggle('active', num !== null);
+      pill.textContent = num !== null ? `🔒 连填: ${num}` : '🔓 连填: 关';
+    }
     this.renderBoardHighlights();
   }
 
-  startNewGame(difficulty = 'medium') {
-    // Clear previous saved progress on starting a fresh game
+  getLocalDateStr(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  isDailyCompleted(dateStr = this.getLocalDateStr()) {
+    return (this.stats.dailyCompletedDates || []).includes(dateStr);
+  }
+
+  calculateDailyStreak() {
+    const completedSet = new Set(this.stats.dailyCompletedDates || []);
+    if (completedSet.size === 0) return 0;
+
+    const now = new Date();
+    let cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (!completedSet.has(this.getLocalDateStr(cursor))) {
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1);
+      if (!completedSet.has(this.getLocalDateStr(cursor))) {
+        return 0;
+      }
+    }
+
+    let streak = 0;
+    while (completedSet.has(this.getLocalDateStr(cursor))) {
+      streak++;
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1);
+    }
+    return streak;
+  }
+
+  updateDailyIndicators() {
+    const doneToday = this.isDailyCompleted();
+    const dotEl = document.getElementById('daily-dot');
+    if (dotEl) {
+      dotEl.style.display = doneToday ? 'none' : 'block';
+    }
+    const entryStatus = document.getElementById('daily-entry-status');
+    if (entryStatus) {
+      entryStatus.textContent = doneToday ? '今日已打卡 🐾' : '首通 +100 🐟';
+    }
+  }
+
+  initPuzzleSession(data, { isDaily = false, dailyDate = null, label = '中等' } = {}) {
     localStorage.removeItem('arcade_sudoku_progress');
 
-    this.difficulty = difficulty;
-    localStorage.setItem('arcade_sudoku_diff', difficulty);
+    this.isDailyGame = isDaily;
+    this.dailyDate = dailyDate;
 
-    // Update Difficulty Button Label
-    const diffLabel = this.engine.DIFFICULTIES[difficulty]?.label || '中等';
-    document.getElementById('current-diff-label').textContent = diffLabel;
+    document.getElementById('current-diff-label').textContent = label;
     document.getElementById('timer-display').textContent = '00:00';
 
-    // Generate puzzle
-    const data = this.engine.generate(difficulty);
     this.initialBoard = data.puzzle;
     this.currentBoard = this.engine.cloneGrid(data.puzzle);
     this.solution = data.solution;
 
-    // Reset Notes
     this.notes = Array.from({ length: 9 }, () =>
       Array.from({ length: 9 }, () => new Set())
     );
 
     this.history = [];
+    this.rewardedCells = new Set();
+    this.rewardedUnits = new Set();
     this.selectedCell = null;
     this.setLockedNumber(null);
+    this.clearPendingHint();
+    this.hintsUsedThisGame = 0;
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -404,11 +563,11 @@ class ArcadeSudokuGame {
     this.resetCombo();
     this.startTimer();
     this.updateStatsUI();
+    this.updateHintBadge();
     this.buildBoardDOM();
     this.updateKeypadCounts();
     this.updateUndoButton();
 
-    // Auto-select first empty cell
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
         if (this.currentBoard[r][c] === 0) {
@@ -416,6 +575,26 @@ class ArcadeSudokuGame {
           return;
         }
       }
+    }
+  }
+
+  startNewGame(difficulty = 'medium') {
+    this.difficulty = difficulty;
+    localStorage.setItem('arcade_sudoku_diff', difficulty);
+    const diffLabel = this.engine.DIFFICULTIES[difficulty]?.label || '中等';
+    const data = this.engine.generate(difficulty);
+    this.initPuzzleSession(data, { isDaily: false, dailyDate: null, label: diffLabel });
+  }
+
+  startDailyGame() {
+    const todayStr = this.getLocalDateStr();
+    const data = this.engine.generateDaily(todayStr);
+    this.initPuzzleSession(data, { isDaily: true, dailyDate: todayStr, label: '每日喵题' });
+
+    if (this.isDailyCompleted(todayStr)) {
+      this.setNekoMood('happy', `📅 再次挑战今日喵题 (${todayStr})！练练手也很棒喵~ 🐾`);
+    } else {
+      this.setNekoMood('happy', `📅 今日喵题 (${todayStr}) 开启！首通奖励 +100 🐟 与猫爪打卡喵~`);
     }
   }
 
@@ -430,6 +609,8 @@ class ArcadeSudokuGame {
 
     const state = {
       difficulty: this.difficulty,
+      isDailyGame: this.isDailyGame,
+      dailyDate: this.dailyDate,
       initialBoard: this.initialBoard,
       currentBoard: this.currentBoard,
       solution: this.solution,
@@ -438,7 +619,10 @@ class ArcadeSudokuGame {
       combo: this.combo,
       maxCombo: this.maxCombo,
       mistakes: this.mistakes,
+      hintsUsedThisGame: this.hintsUsedThisGame,
       timer: this.timer,
+      rewardedCells: Array.from(this.rewardedCells),
+      rewardedUnits: Array.from(this.rewardedUnits),
       history: (this.history || []).map(item => ({
         type: item.type,
         r: item.r,
@@ -475,6 +659,8 @@ class ArcadeSudokuGame {
 
       this.difficulty = state.difficulty || 'medium';
       localStorage.setItem('arcade_sudoku_diff', this.difficulty);
+      this.isDailyGame = Boolean(state.isDailyGame);
+      this.dailyDate = state.dailyDate || null;
 
       this.initialBoard = state.initialBoard;
       this.currentBoard = state.currentBoard;
@@ -483,11 +669,28 @@ class ArcadeSudokuGame {
       this.score = state.score || 0;
       this.combo = state.combo || 0;
       this.maxCombo = state.maxCombo || 0;
+      this.isFever = this.combo >= 8;
       this.mistakes = state.mistakes || 0;
+      this.hintsUsedThisGame = state.hintsUsedThisGame || 0;
       this.timer = state.timer || 0;
       this.isPaused = false;
       this.isGameOver = false;
+      this.clearPendingHint();
       this.setLockedNumber(null);
+
+      if (Array.isArray(state.rewardedCells)) {
+        this.rewardedCells = new Set(state.rewardedCells);
+      } else {
+        this.rewardedCells = new Set();
+        for (let r = 0; r < 9; r++) {
+          for (let c = 0; c < 9; c++) {
+            if (this.initialBoard[r][c] === 0 && this.currentBoard[r][c] !== 0) {
+              this.rewardedCells.add(`${r},${c}`);
+            }
+          }
+        }
+      }
+      this.rewardedUnits = new Set(Array.isArray(state.rewardedUnits) ? state.rewardedUnits : []);
 
       this.history = (state.history || []).map(item => ({
         type: item.type,
@@ -501,18 +704,26 @@ class ArcadeSudokuGame {
       }));
 
       // Update UI Labels
-      const diffLabel = this.engine.DIFFICULTIES[this.difficulty]?.label || '中等';
+      const diffLabel = this.isDailyGame
+        ? '每日喵题'
+        : (this.engine.DIFFICULTIES[this.difficulty]?.label || '中等');
       document.getElementById('current-diff-label').textContent = diffLabel;
       document.getElementById('timer-display').textContent = this.formatTime(this.timer);
 
       this.startTimer();
       this.updateStatsUI();
+      this.updateHintBadge();
       this.buildBoardDOM();
       this.updateKeypadCounts();
       this.updateUndoButton();
       this.updateComboUI();
+      if (this.combo > 0) {
+        this.comboTimeLeft = this.COMBO_DURATION;
+        this.startComboDecay();
+      }
 
-      this.setNekoMood('happy', '喵~ 欢迎回来！银渐层喵酱已为你恢复进度喵~ 🐾');
+      const catName = (typeof CAT_CATALOG !== 'undefined' && CAT_CATALOG[this.equippedCat]?.name) || '银渐层喵酱';
+      this.setNekoMood('happy', `喵~ 欢迎回来！${catName}已为你恢复进度喵~ 🐾`);
       return true;
     } catch (e) {
       console.error('Failed to load progress', e);
@@ -575,17 +786,25 @@ class ArcadeSudokuGame {
     return null;
   }
 
-  // 3. Silver Shaded Neko Cat Companion Controller
+  // 3. Neko Cat Companion Controller
+  renderCatAvatar(mood = 'normal') {
+    const wrapper = document.getElementById('neko-avatar-btn');
+    if (!wrapper) return;
+    if (typeof renderCatAvatarSVG === 'function') {
+      wrapper.innerHTML = renderCatAvatarSVG(this.equippedCat, mood);
+    }
+  }
+
   handleNekoClick() {
     this.sound.playCatMeow();
     this.sound.playCatPurr();
 
-    const quotes = [
+    const catCfg = (typeof CAT_CATALOG !== 'undefined' && CAT_CATALOG[this.equippedCat]) ? CAT_CATALOG[this.equippedCat] : null;
+    const quotes = catCfg && catCfg.quotes ? catCfg.quotes : [
       '喵呜~ 银渐层软乎乎的圆脸给你蹭蹭！🐾',
       '呼噜呼噜...最喜欢被摸发腮的大圆脸啦喵~ (ฅ\'ω\'ฅ)',
       '祖母绿大眼睛为你眨呀眨！今天手气最棒喵~ ✨',
-      '给本银渐层多挣几条小鱼干吧~ 🐟',
-      '喵呜！摸摸头好运爆棚，这盘稳过喵！🐾'
+      '给本银渐层多挣几条小鱼干吧~ 🐟'
     ];
     const quote = quotes[Math.floor(Math.random() * quotes.length)];
     this.setNekoMood('happy', quote);
@@ -604,74 +823,13 @@ class ArcadeSudokuGame {
       dialogueEl.textContent = text;
     }
 
-    const eyesContainer = document.getElementById('svg-neko-eyes');
-    const mouthPath = document.getElementById('svg-neko-mouth');
+    this.renderCatAvatar(mood);
 
-    if (eyesContainer) {
-      if (mood === 'happy') {
-        // Smiling arch eyes: ^ ^
-        eyesContainer.innerHTML = `
-          <path d="M 28 60 Q 40 48 52 60" stroke="#1e293b" stroke-width="3" fill="none" stroke-linecap="round"/>
-          <path d="M 68 60 Q 80 48 92 60" stroke="#1e293b" stroke-width="3" fill="none" stroke-linecap="round"/>
-        `;
-        if (mouthPath) mouthPath.setAttribute('d', 'M 53 74 Q 57 78 60 74 Q 63 78 67 74');
-      } else if (mood === 'excited') {
-        // Star sparkle eyes: ★ ★
-        eyesContainer.innerHTML = `
-          <g transform="translate(40, 58)">
-            <path d="M 0,-11 L 3,-3 L 11,0 L 3,3 L 0,11 L -3,3 L -11,0 L -3,-3 Z" fill="#ffd166" stroke="#1e293b" stroke-width="1.5"/>
-            <circle cx="-2" cy="-2" r="2" fill="#ffffff"/>
-          </g>
-          <g transform="translate(80, 58)">
-            <path d="M 0,-11 L 3,-3 L 11,0 L 3,3 L 0,11 L -3,3 L -11,0 L -3,-3 Z" fill="#ffd166" stroke="#1e293b" stroke-width="1.5"/>
-            <circle cx="-2" cy="-2" r="2" fill="#ffffff"/>
-          </g>
-        `;
-        if (mouthPath) mouthPath.setAttribute('d', 'M 55 73 Q 60 82 65 73 Z');
-      } else if (mood === 'sad') {
-        // Teary anime eyes: T T
-        eyesContainer.innerHTML = `
-          <g transform="translate(40, 58)">
-            <ellipse cx="0" cy="0" rx="10" ry="11" fill="#1e293b"/>
-            <ellipse cx="0" cy="0" rx="8" ry="9" fill="#047857"/>
-            <circle cx="-3" cy="-3" r="3.5" fill="#ffffff"/>
-            <path d="M -5 10 Q -4 16 -8 18 Q -2 15 -2 10 Z" fill="#60a5fa" opacity="0.8"/>
-          </g>
-          <g transform="translate(80, 58)">
-            <ellipse cx="0" cy="0" rx="10" ry="11" fill="#1e293b"/>
-            <ellipse cx="0" cy="0" rx="8" ry="9" fill="#047857"/>
-            <circle cx="-3" cy="-3" r="3.5" fill="#ffffff"/>
-            <path d="M 5 10 Q 4 16 8 18 Q 2 15 2 10 Z" fill="#60a5fa" opacity="0.8"/>
-          </g>
-        `;
-        if (mouthPath) mouthPath.setAttribute('d', 'M 54 77 Q 60 72 66 77');
-      } else {
-        // Normal large emerald jewel eyes
-        eyesContainer.innerHTML = `
-          <g id="left-eye-group">
-            <ellipse cx="40" cy="58" rx="12" ry="13" fill="#1e293b"/>
-            <ellipse cx="40" cy="58" rx="10.5" ry="11.5" fill="url(#emeraldEye)"/>
-            <ellipse cx="40" cy="58" rx="4.5" ry="7.5" fill="#064e3b"/>
-            <circle cx="36" cy="53" r="4.2" fill="#ffffff"/>
-            <circle cx="44" cy="63" r="2" fill="#ffffff"/>
-          </g>
-          <g id="right-eye-group">
-            <ellipse cx="80" cy="58" rx="12" ry="13" fill="#1e293b"/>
-            <ellipse cx="80" cy="58" rx="10.5" ry="11.5" fill="url(#emeraldEye)"/>
-            <ellipse cx="80" cy="58" rx="4.5" ry="7.5" fill="#064e3b"/>
-            <circle cx="76" cy="53" r="4.2" fill="#ffffff"/>
-            <circle cx="84" cy="63" r="2" fill="#ffffff"/>
-          </g>
-        `;
-        if (mouthPath) mouthPath.setAttribute('d', 'M 53 74 Q 57 77 60 74 Q 63 77 67 74');
-      }
-
-      if (mood !== 'normal') {
-        if (this.nekoTimer) clearTimeout(this.nekoTimer);
-        this.nekoTimer = setTimeout(() => {
-          this.setNekoMood('normal');
-        }, 3500);
-      }
+    if (mood !== 'normal') {
+      if (this.nekoTimer) clearTimeout(this.nekoTimer);
+      this.nekoTimer = setTimeout(() => {
+        this.renderCatAvatar('normal');
+      }, 3500);
     }
   }
 
@@ -733,7 +891,7 @@ class ArcadeSudokuGame {
           if (autoNum && !this.isGameOver) {
             this.placeNumber(r, c, autoNum.num);
             const reasonText = autoNum.reason === 'row' ? '整行收官' : (autoNum.reason === 'col' ? '整列收官' : '九宫格收官');
-            this.setNekoMood('excited', `喵~ 发现${reasonText}！自动填充 +100 🐟✨`);
+            this.setNekoMood('excited', `喵~ 发现${reasonText}！自动填充喵~ ✨`);
           }
         });
 
@@ -750,11 +908,11 @@ class ArcadeSudokuGame {
     this.renderBoardHighlights();
   }
 
-  // Highlights based on selected cell & locked number
+  // Highlights based on selected cell, locked number & pending hint clue
   renderBoardHighlights() {
     const cells = document.querySelectorAll('.cell');
     cells.forEach(el => {
-      el.classList.remove('selected', 'highlight-peer', 'highlight-same');
+      el.classList.remove('selected', 'highlight-peer', 'highlight-same', 'hint-scope', 'hint-target');
     });
 
     for (let i = 1; i <= 9; i++) {
@@ -773,6 +931,10 @@ class ArcadeSudokuGame {
     const boxR = selR !== -1 ? Math.floor(selR / 3) * 3 : -1;
     const boxC = selC !== -1 ? Math.floor(selC / 3) * 3 : -1;
 
+    const hint = this.pendingHint;
+    const hintBoxR = hint ? Math.floor(hint.r / 3) * 3 : -1;
+    const hintBoxC = hint ? Math.floor(hint.c / 3) * 3 : -1;
+
     for (let r = 0; r < 9; r++) {
       for (let c = 0; c < 9; c++) {
         const cellEl = document.getElementById(`cell-${r}-${c}`);
@@ -786,6 +948,26 @@ class ArcadeSudokuGame {
             if (r === selR || c === selC || inSameBox) {
               cellEl.classList.add('highlight-peer');
             }
+          }
+        }
+
+        // Two-stage hint clue highlights
+        if (hint) {
+          let inScope = false;
+          if (hint.scopeType === 'box') {
+            inScope = (r >= hint.boxR && r < hint.boxR + 3 && c >= hint.boxC && c < hint.boxC + 3);
+          } else if (hint.scopeType === 'row') {
+            inScope = (r === hint.row);
+          } else if (hint.scopeType === 'col') {
+            inScope = (c === hint.col);
+          } else if (hint.scopeType === 'peers') {
+            const inHintBox = (r >= hintBoxR && r < hintBoxR + 3 && c >= hintBoxC && c < hintBoxC + 3);
+            inScope = (r === hint.r || c === hint.c || inHintBox);
+          }
+          if (r === hint.r && c === hint.c) {
+            cellEl.classList.add('hint-target');
+          } else if (inScope) {
+            cellEl.classList.add('hint-scope');
           }
         }
 
@@ -869,42 +1051,59 @@ class ArcadeSudokuGame {
       this.currentBoard[r][c] = num;
       this.notes[r][c].clear(); // Clear notes for this cell
 
+      // Clear pending hint if the hinted target cell was just solved
+      if (this.pendingHint && this.pendingHint.r === r && this.pendingHint.c === c) {
+        this.clearPendingHint();
+      }
+
       // Auto remove this number from notes in same row/col/box
       let removedPeers = [];
       if (this.settings.autoRemoveNotes) {
         removedPeers = this.removeCandidateFromPeers(r, c, num);
       }
 
-      // Combo & Fever
-      this.incrementCombo();
+      const cellKey = `${r},${c}`;
+      const isFirstReward = !this.rewardedCells.has(cellKey);
 
-      // Score Calculation
-      const basePoints = 100;
-      const comboMult = Math.max(1, this.combo);
-      const feverMult = this.isFever ? 2 : 1;
-      const points = basePoints * comboMult * feverMult;
-      this.score += points;
+      if (isFirstReward) {
+        this.rewardedCells.add(cellKey);
 
-      // Juice: Sound
-      this.sound.playCorrect(this.combo);
+        // Combo & Fever
+        this.incrementCombo();
 
-      // Juice: Visual FX (relative to full-container canvas)
-      const pos = this.getCanvasPos(cellEl);
-      this.fx.cellBurst(pos.x, pos.y, this.combo);
-      this.fx.addFloatingText(pos.x, pos.y - 20, `+${points} ✨`, this.isFever ? '#ff5277' : '#ff7e67');
+        // Fish Score Calculation (Doubled in Catnip Fever!)
+        const baseFish = 2;
+        const comboBonus = this.combo >= 4 ? 1 : 0;
+        const feverMult = this.isFever ? 2 : 1;
+        const points = (baseFish + comboBonus) * feverMult;
+        this.earnFish(points);
 
-      if (this.combo >= 2) {
-        this.fx.addFloatingText(pos.x, pos.y - 44, `⭐ Combo x${this.combo}!`, '#ff6584', 16);
-      }
+        // Juice: Sound
+        this.sound.playCorrect(this.combo);
 
-      // Cat reaction
-      if (this.combo >= 5) {
-        this.setNekoMood('excited', '⚡ 喵霸天下！狂暴连击中喵~！(☆ω☆)');
-        this.sound.playCatMeow();
-      } else if (this.combo >= 2) {
-        this.setNekoMood('happy', `连击 ${this.combo} 段！好帅气喵~ 🐾`);
+        // Juice: Visual FX (relative to full-container canvas)
+        const pos = this.getCanvasPos(cellEl);
+        this.fx.cellBurst(pos.x, pos.y, this.combo);
+        this.fx.addFloatingText(pos.x, pos.y - 20, `+${points} 🐟`, this.isFever ? '#f59e0b' : '#ff7e67');
+
+        if (this.combo >= 2) {
+          this.fx.addFloatingText(pos.x, pos.y - 44, `⭐ Combo x${this.combo}!`, '#ff6584', 16);
+        }
+
+        // Cat reaction
+        if (this.combo >= 8) {
+          const feverQuote = (typeof CAT_CATALOG !== 'undefined' && CAT_CATALOG[this.equippedCat]?.feverQuote)
+            || '🌿 吸到猫薄荷啦！！小鱼干 ×2 冲呀喵~ (☆ω☆)';
+          this.setNekoMood('excited', feverQuote);
+          if (this.combo === 8) this.sound.playCatMeow();
+        } else if (this.combo >= 2) {
+          this.setNekoMood('happy', `连击 ${this.combo} 段！小鱼干 +${points} 🐟`);
+        } else {
+          this.setNekoMood('happy', `好棒的一步！小鱼干 +${points} 🐟`);
+        }
       } else {
-        this.setNekoMood('happy', `好棒的一步！小鱼干 +${points} 🐟`);
+        // Re-filling an already rewarded cell after undo: basic placement sound only
+        this.sound.playNotePlaced();
       }
 
       // Pop Animation
@@ -996,11 +1195,15 @@ class ArcadeSudokuGame {
     });
   }
 
-  // Celebrate completing all 9 instances of a digit
+  // Celebrate completing all 9 instances of a digit (only rewards/celebrates once per digit)
   celebrateDigitCompletion(num) {
     if (this.lockedNumber === num) {
       this.setLockedNumber(null);
     }
+    const digitKey = `digit-${num}`;
+    if (this.rewardedUnits.has(digitKey)) return;
+    this.rewardedUnits.add(digitKey);
+
     const btn = document.getElementById(`num-btn-${num}`);
     if (btn) {
       btn.classList.remove('just-completed');
@@ -1048,16 +1251,22 @@ class ArcadeSudokuGame {
     return removed;
   }
 
-  // Check Row / Col / Box completions
+  // Check Row / Col / Box completions (deduplicated against rewardedUnits)
   checkLineCompletions(r, c) {
     const comp = this.engine.checkCompletions(this.currentBoard, r, c);
     const boardEl = document.getElementById('board-container');
     const cRect = this.fx.canvas.getBoundingClientRect();
 
     let clearsCount = 0;
+    let rewardedClears = 0;
 
     if (comp.row) {
       clearsCount++;
+      const rowKey = `row-${r}`;
+      if (!this.rewardedUnits.has(rowKey)) {
+        this.rewardedUnits.add(rowKey);
+        rewardedClears++;
+      }
       const firstCell = document.getElementById(`cell-${r}-0`).getBoundingClientRect();
       const lastCell = document.getElementById(`cell-${r}-8`).getBoundingClientRect();
       this.fx.lineLaser('row', {
@@ -1070,6 +1279,11 @@ class ArcadeSudokuGame {
 
     if (comp.col) {
       clearsCount++;
+      const colKey = `col-${c}`;
+      if (!this.rewardedUnits.has(colKey)) {
+        this.rewardedUnits.add(colKey);
+        rewardedClears++;
+      }
       const firstCell = document.getElementById(`cell-0-${c}`).getBoundingClientRect();
       const lastCell = document.getElementById(`cell-8-${c}`).getBoundingClientRect();
       this.fx.lineLaser('col', {
@@ -1082,6 +1296,12 @@ class ArcadeSudokuGame {
 
     if (comp.box) {
       clearsCount++;
+      const boxIdx = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+      const boxKey = `box-${boxIdx}`;
+      if (!this.rewardedUnits.has(boxKey)) {
+        this.rewardedUnits.add(boxKey);
+        rewardedClears++;
+      }
       const bR = comp.boxR;
       const bC = comp.boxC;
       const tl = document.getElementById(`cell-${bR}-${bC}`).getBoundingClientRect();
@@ -1095,62 +1315,108 @@ class ArcadeSudokuGame {
     }
 
     if (clearsCount > 0) {
-      const bonus = clearsCount * 500 * (this.isFever ? 2 : 1);
-      this.score += bonus;
-      this.sound.playLineClear(clearsCount > 1);
+      // 30ms staggered wave-clear sweep animation across completed cells
+      const seenWave = new Set();
+      const waveCells = [];
+      for (const cellCoord of comp.cells) {
+        const key = `${cellCoord.r}-${cellCoord.c}`;
+        if (!seenWave.has(key)) {
+          seenWave.add(key);
+          waveCells.push(cellCoord);
+        }
+      }
+      waveCells.forEach((cellCoord, idx) => {
+        const el = document.getElementById(`cell-${cellCoord.r}-${cellCoord.c}`);
+        if (!el) return;
+        el.classList.remove('wave-clear');
+        void el.offsetWidth;
+        el.style.animationDelay = `${idx * 30}ms`;
+        el.classList.add('wave-clear');
+        setTimeout(() => {
+          el.classList.remove('wave-clear');
+          el.style.animationDelay = '';
+        }, 520 + idx * 30);
+      });
+    }
+
+    if (rewardedClears > 0) {
+      const bonus = rewardedClears * 15 * (this.isFever ? 2 : 1);
+      this.earnFish(bonus);
+      this.sound.playLineClear(rewardedClears > 1);
       this.sound.playCatMeow();
-      this.setNekoMood('excited', `整行消除！大丰收小鱼干 +${bonus} 🐟✨`);
+      this.setNekoMood('excited', `整组消除！小鱼干 +${bonus} 🐟✨`);
       this.fx.shake(boardEl, 'sm');
 
       const boardCenter = this.getCanvasPos(boardEl);
-      const label = clearsCount > 1 ? `🌈 MULTI CLEAR! +${bonus} 🌈` : `✨ CLEAR! +${bonus} ✨`;
+      const label = rewardedClears > 1 ? `🌈 连消 +${bonus} 🐟` : `✨ +${bonus} 🐟`;
       this.fx.addFloatingText(boardCenter.x, boardCenter.y, label, '#ff5277', 24);
     }
   }
 
-  // Combo system
+  // Combo system (10s soft decay; resetting combo never deducts hearts)
   incrementCombo() {
     this.combo++;
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
 
-    // Check Fever Mode
-    if (this.combo >= 5 && !this.isFever) {
+    // Check Catnip Fever Mode at 8 combo
+    if (this.combo >= 8 && !this.isFever) {
       this.isFever = true;
       this.sound.playFeverMode();
-      document.getElementById('game-container').classList.add('fever-active');
+      document.getElementById('game-container')?.classList.add('fever-active');
       this.fx.addFloatingText(
         this.fx.width / 2,
         this.fx.height * 0.35,
-        '💖 FEVER TIME 💖',
-        '#ff5277',
-        26
+        '🌿 猫薄荷 FEVER ×2 🐟',
+        '#f59e0b',
+        24
       );
+      const feverQuote = (typeof CAT_CATALOG !== 'undefined' && CAT_CATALOG[this.equippedCat]?.feverQuote)
+        || '🌿 吸到猫薄荷啦！！小鱼干 ×2 冲呀喵~ (☆ω☆)';
+      this.setNekoMood('excited', feverQuote);
     }
 
-    // Reset decay timer
     this.comboTimeLeft = this.COMBO_DURATION;
+    this.startComboDecay();
+    this.updateComboUI();
+  }
+
+  startComboDecay() {
     if (this.comboTimer) clearInterval(this.comboTimer);
+    if (this.combo <= 0) return;
+
+    const meterBg = document.getElementById('combo-meter-bg');
+    const meterFill = document.getElementById('combo-meter-fill');
+    if (meterBg) meterBg.classList.add('visible');
+    if (meterFill) {
+      const pct = Math.max(0, (this.comboTimeLeft / this.COMBO_DURATION) * 100);
+      meterFill.style.width = `${pct}%`;
+    }
 
     const updateInterval = 50; // ms
     this.comboTimer = setInterval(() => {
+      if (this.isPaused || this.isGameOver) return;
       this.comboTimeLeft -= updateInterval / 1000;
       const fillPct = Math.max(0, (this.comboTimeLeft / this.COMBO_DURATION) * 100);
-      document.getElementById('combo-meter-fill').style.width = `${fillPct}%`;
+      if (meterFill) meterFill.style.width = `${fillPct}%`;
 
       if (this.comboTimeLeft <= 0) {
         this.breakCombo();
       }
     }, updateInterval);
-
-    this.updateComboUI();
   }
 
   breakCombo() {
-    if (this.comboTimer) clearInterval(this.comboTimer);
+    if (this.comboTimer) {
+      clearInterval(this.comboTimer);
+      this.comboTimer = null;
+    }
     this.combo = 0;
+    this.comboTimeLeft = 0;
     this.isFever = false;
-    document.getElementById('game-container').classList.remove('fever-active');
-    document.getElementById('combo-meter-fill').style.width = '0%';
+    document.getElementById('game-container')?.classList.remove('fever-active');
+    document.getElementById('combo-meter-bg')?.classList.remove('visible');
+    const meterFill = document.getElementById('combo-meter-fill');
+    if (meterFill) meterFill.style.width = '0%';
     this.updateComboUI();
   }
 
@@ -1160,11 +1426,18 @@ class ArcadeSudokuGame {
 
   updateComboUI() {
     const textEl = document.getElementById('combo-text');
+    const containerEl = document.getElementById('game-container');
+    const meterBg = document.getElementById('combo-meter-bg');
+
+    if (containerEl) containerEl.classList.toggle('fever-active', this.isFever);
+    if (meterBg) meterBg.classList.toggle('visible', this.combo > 0);
+
+    if (!textEl) return;
     if (this.combo <= 0) {
       textEl.textContent = '⭐ COMBO x0';
       textEl.classList.remove('fever');
     } else if (this.isFever) {
-      textEl.textContent = `💖 FEVER x${this.combo} 💖`;
+      textEl.textContent = `🌿 FEVER x${this.combo} 🌿`;
       textEl.classList.add('fever');
     } else {
       textEl.textContent = `⭐ COMBO x${this.combo}`;
@@ -1274,38 +1547,76 @@ class ArcadeSudokuGame {
     this.sound.playTap();
   }
 
-  // Action: Hint
+  clearPendingHint() {
+    this.pendingHint = null;
+    const label = document.getElementById('hint-label');
+    if (label) label.textContent = '魔法';
+    this.updateHintBadge();
+    document.querySelectorAll('.cell.hint-scope, .cell.hint-target').forEach(el => {
+      el.classList.remove('hint-scope', 'hint-target');
+    });
+  }
+
+  updateHintBadge() {
+    const badge = document.getElementById('hint-badge');
+    const label = document.getElementById('hint-label');
+    if (this.pendingHint) {
+      if (label) label.textContent = '揭晓';
+      if (badge) {
+        badge.textContent = '再点';
+        badge.classList.add('free');
+      }
+      return;
+    }
+    if (label) label.textContent = '魔法';
+    if (!badge) return;
+    if (this.hintsUsedThisGame === 0) {
+      badge.textContent = '免费';
+      badge.classList.add('free');
+    } else {
+      badge.textContent = '30🐟';
+      badge.classList.remove('free');
+    }
+  }
+
+  // Action: Two-Stage Heuristic Hint (Stage 1: logical clue & region; Stage 2: reveal answer)
   handleHint() {
     if (this.isGameOver) return;
 
-    let targetR = -1;
-    let targetC = -1;
-
-    // Use selected cell if empty
-    if (this.selectedCell && this.currentBoard[this.selectedCell.r][this.selectedCell.c] === 0) {
-      targetR = this.selectedCell.r;
-      targetC = this.selectedCell.c;
-    } else {
-      // Find cell with fewest candidates
-      let minCandidates = 10;
-      for (let r = 0; r < 9; r++) {
-        for (let c = 0; c < 9; c++) {
-          if (this.currentBoard[r][c] === 0) {
-            const cand = this.engine.getCandidates(this.currentBoard, r, c);
-            if (cand.length < minCandidates) {
-              minCandidates = cand.length;
-              targetR = r;
-              targetC = c;
-            }
-          }
-        }
+    // Stage 2: Reveal pending hint answer
+    if (this.pendingHint) {
+      const { r, c, num } = this.pendingHint;
+      this.clearPendingHint();
+      if (this.currentBoard[r][c] === 0) {
+        this.selectCell(r, c);
+        this.placeNumber(r, c, num);
+        return;
       }
     }
 
-    if (targetR !== -1) {
-      this.selectCell(targetR, targetC);
-      const answer = this.solution[targetR][targetC];
-      this.placeNumber(targetR, targetC, answer);
+    // Stage 1: Find logical clue
+    const hint = this.engine.findLogicalHint(this.currentBoard, this.solution);
+    if (!hint) return;
+
+    if (this.hintsUsedThisGame > 0) {
+      if (!this.spendFish(30)) {
+        this.sound.playError();
+        this.setNekoMood('sad', '喵呜~ 使用魔法提示需要 30 🐟，先多填几个数字攒小鱼干吧！');
+        return;
+      }
+    }
+
+    this.hintsUsedThisGame++;
+    this.pendingHint = hint;
+    this.updateHintBadge();
+    this.selectCell(hint.r, hint.c);
+    this.sound.playHintClue();
+    this.setNekoMood('happy', hint.reason);
+
+    const targetEl = document.getElementById(`cell-${hint.r}-${hint.c}`);
+    if (targetEl && this.fx) {
+      const pos = this.getCanvasPos(targetEl);
+      this.fx.cellBurst(pos.x, pos.y, 2);
     }
   }
 
@@ -1328,9 +1639,12 @@ class ArcadeSudokuGame {
     return counts;
   }
 
-  // Stats UI
+  // Stats UI (#score-display shows live fish wallet balance)
   updateStatsUI() {
-    document.getElementById('score-display').textContent = this.score.toLocaleString();
+    const scoreEl = document.getElementById('score-display');
+    if (scoreEl) {
+      scoreEl.textContent = (this.stats.fishBalance || 0).toLocaleString();
+    }
     this.updateMistakesDisplay();
   }
 
@@ -1353,43 +1667,77 @@ class ArcadeSudokuGame {
 
   recordVictory() {
     this.stats.totalWins = (this.stats.totalWins || 0) + 1;
-    this.stats.totalScore = (this.stats.totalScore || 0) + this.score;
     this.stats.bestCombo = Math.max(this.stats.bestCombo || 0, this.maxCombo);
 
+    let isFirstDailyWin = false;
+    if (this.isDailyGame) {
+      const dateStr = this.dailyDate || this.getLocalDateStr();
+      if (!Array.isArray(this.stats.dailyCompletedDates)) {
+        this.stats.dailyCompletedDates = [];
+      }
+      if (!this.stats.dailyCompletedDates.includes(dateStr)) {
+        this.stats.dailyCompletedDates.push(dateStr);
+        this.stats.dailyCompletedDates.sort();
+        isFirstDailyWin = true;
+        this.earnFish(100);
+        this.updateStatsUI();
+      }
+    }
+
+    const recordKey = this.isDailyGame ? 'daily' : this.difficulty;
     if (!this.stats.bestByDiff) this.stats.bestByDiff = {};
-    const prev = this.stats.bestByDiff[this.difficulty] || { wins: 0, bestTime: null, bestScore: 0 };
+    const prev = this.stats.bestByDiff[recordKey] || { wins: 0, bestTime: null, bestScore: 0 };
 
     const isNewRecord = prev.bestTime === null || this.timer < prev.bestTime || this.score > prev.bestScore;
-    this.stats.bestByDiff[this.difficulty] = {
+    this.stats.bestByDiff[recordKey] = {
       wins: prev.wins + 1,
       bestTime: prev.bestTime === null ? this.timer : Math.min(prev.bestTime, this.timer),
       bestScore: Math.max(prev.bestScore, this.score)
     };
     this.saveStats();
-    return isNewRecord;
+    this.updateDailyIndicators();
+    return { isNewRecord, isFirstDailyWin };
   }
 
   // Game Victory
   handleGameVictory() {
     this.isGameOver = true;
+    this.clearPendingHint();
     this.setLockedNumber(null);
     localStorage.removeItem('arcade_sudoku_progress');
     if (this.timerInterval) clearInterval(this.timerInterval);
     if (this.comboTimer) clearInterval(this.comboTimer);
 
-    const isNewRecord = this.recordVictory();
+    const { isNewRecord, isFirstDailyWin } = this.recordVictory();
 
     // Audio & Full-Screen Confetti
     this.sound.playVictory();
     this.sound.playCatMeow();
-    this.setNekoMood('excited', '哇啊啊！全部解开啦！你是最棒的数独大师喵！🎉(ฅ^ω^ฅ)');
+    if (isFirstDailyWin) {
+      this.setNekoMood('excited', '📅 每日喵题首通打卡成功！奖励 +100 🐟 与小爪印章喵~ 🐾');
+    } else {
+      this.setNekoMood('excited', '哇啊啊！全部解开啦！你是最棒的数独大师喵！🎉(ฅ^ω^ฅ)');
+    }
     this.fx.launchVictoryConfetti();
 
     // Populate Victory Modal
     document.getElementById('v-score').textContent = this.score.toLocaleString();
     document.getElementById('v-time').textContent = document.getElementById('timer-display').textContent;
     document.getElementById('v-combo').textContent = `x${this.maxCombo}`;
-    document.getElementById('v-diff').textContent = this.engine.DIFFICULTIES[this.difficulty].label;
+    document.getElementById('v-diff').textContent = this.isDailyGame
+      ? '每日喵题'
+      : (this.engine.DIFFICULTIES[this.difficulty]?.label || '中等');
+
+    const subtitleEl = document.getElementById('v-subtitle');
+    if (subtitleEl) {
+      if (this.isDailyGame && isFirstDailyWin) {
+        subtitleEl.textContent = '📅 每日喵题首通打卡成功！额外奖励 +100 🐟 🐾';
+      } else if (this.isDailyGame) {
+        subtitleEl.textContent = '📅 今日喵题再次通关！猫爪印已记录在荣誉殿堂喵~ 🐾';
+      } else {
+        subtitleEl.textContent = '完美解开谜题，智慧值 +100 ✨';
+      }
+    }
 
     const recordBadge = document.getElementById('v-new-record');
     if (recordBadge) {
@@ -1401,32 +1749,326 @@ class ArcadeSudokuGame {
     }, 800);
   }
 
-  // Game Over (Cute Kawaii Modal instead of native alert!)
+  // Game Over (Cute Kawaii Modal with 50 fish revive check)
   handleGameOver() {
     this.isGameOver = true;
     this.isPaused = true;
     if (this.comboTimer) clearInterval(this.comboTimer);
     localStorage.removeItem('arcade_sudoku_progress');
+
+    const balance = this.stats.fishBalance || 0;
+    const canRevive = balance >= 50;
+    const reviveBtn = document.getElementById('btn-revive-game');
+    const descEl = document.getElementById('gameover-desc');
+    const catName = (typeof CAT_CATALOG !== 'undefined' && CAT_CATALOG[this.equippedCat]?.name) || '银渐层喵酱';
+
+    if (reviveBtn) {
+      reviveBtn.disabled = !canRevive;
+      reviveBtn.textContent = canRevive
+        ? '💖 满血复活继续玩 (50 🐟)'
+        : '💖 小鱼干不足 (需要 50 🐟)';
+    }
+    if (descEl) {
+      descEl.textContent = canRevive
+        ? `${catName}抱抱你！当前余额 ${balance.toLocaleString()} 🐟，花费 50 条小鱼干即可满血复活继续本局哦~`
+        : `${catName}抱抱你！当前小鱼干余额仅 ${balance.toLocaleString()} 🐟（复活需 50 🐟），先重新开一局攒点小鱼干吧~`;
+    }
+
     document.getElementById('modal-gameover').classList.add('open');
   }
 
   handleReviveGame() {
+    if (!this.spendFish(50)) {
+      this.sound.playError();
+      return;
+    }
     this.mistakes = 0;
     this.isGameOver = false;
     this.isPaused = false;
     this.updateMistakesDisplay();
     this.saveProgress();
     this.closeModals();
-    this.sound.playCatMeow();
-    this.setNekoMood('happy', '💖 满血复活！银渐层喵酱帮你恢复了 3 颗红心喵~');
+    this.sound.playShopPurchase();
+    const catName = (typeof CAT_CATALOG !== 'undefined' && CAT_CATALOG[this.equippedCat]?.name) || '银渐层喵酱';
+    this.setNekoMood('happy', `💖 花费 50 🐟 满血复活！${catName}帮你恢复了 3 颗红心喵~`);
+  }
+
+  // Neko Shop, Themes & Cozy Nest Toys
+  applyCatTheme(catId = 'silver') {
+    const hasCatalog = typeof CAT_CATALOG !== 'undefined';
+    const cat = hasCatalog ? (CAT_CATALOG[catId] || CAT_CATALOG.silver) : null;
+    const resolvedId = cat ? cat.id : 'silver';
+    this.equippedCat = resolvedId;
+
+    if (cat) {
+      document.documentElement.setAttribute('data-theme', cat.theme);
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', cat.themeColor);
+      }
+    }
+    this.renderCatAvatar('normal');
+  }
+
+  renderToySlot() {
+    const slotEl = document.getElementById('neko-toy-slot');
+    if (!slotEl) return;
+    const toyId = this.stats.equippedToy;
+    const toy = (typeof TOY_CATALOG !== 'undefined' && toyId) ? TOY_CATALOG[toyId] : null;
+    if (toy) {
+      slotEl.classList.remove('empty');
+      slotEl.textContent = toy.icon;
+      slotEl.title = `${toy.name}（点击互动）`;
+    } else {
+      slotEl.classList.add('empty');
+      slotEl.textContent = '➕';
+      slotEl.title = '猫窝小摆件（点击前往小铺挑选）';
+    }
+  }
+
+  handleToyClick() {
+    const toyId = this.stats.equippedToy;
+    const toy = (typeof TOY_CATALOG !== 'undefined' && toyId) ? TOY_CATALOG[toyId] : null;
+    if (!toy) {
+      this.sound.playTap();
+      this.openShopModal('toys');
+      return;
+    }
+
+    const slotEl = document.getElementById('neko-toy-slot');
+    if (slotEl) {
+      slotEl.classList.remove('bounce');
+      void slotEl.offsetWidth;
+      slotEl.classList.add('bounce');
+      setTimeout(() => slotEl.classList.remove('bounce'), 460);
+      if (this.fx) {
+        const pos = this.getCanvasPos(slotEl);
+        this.fx.cellBurst(pos.x, pos.y, 3);
+      }
+    }
+    this.sound.playCatPurr();
+    this.setNekoMood('happy', toy.quote);
+  }
+
+  openShopModal(defaultTab = 'cats') {
+    this.isPaused = true;
+    this.shopTab = defaultTab === 'toys' ? 'toys' : 'cats';
+    document.getElementById('shop-tab-cats')?.classList.toggle('active', this.shopTab === 'cats');
+    document.getElementById('shop-tab-toys')?.classList.toggle('active', this.shopTab === 'toys');
+    this.renderShopList();
+    document.getElementById('modal-shop')?.classList.add('open');
+  }
+
+  switchShopTab(tab) {
+    this.sound.playTap();
+    this.shopTab = tab === 'toys' ? 'toys' : 'cats';
+    document.getElementById('shop-tab-cats')?.classList.toggle('active', this.shopTab === 'cats');
+    document.getElementById('shop-tab-toys')?.classList.toggle('active', this.shopTab === 'toys');
+    this.renderShopList();
+  }
+
+  renderShopList() {
+    const balanceEl = document.getElementById('shop-fish-balance');
+    const listEl = document.getElementById('shop-list');
+    if (!listEl) return;
+
+    const balance = this.stats.fishBalance || 0;
+    if (balanceEl) {
+      balanceEl.textContent = `${balance.toLocaleString()} 🐟`;
+    }
+
+    listEl.innerHTML = '';
+
+    if (this.shopTab === 'cats' && typeof CAT_CATALOG !== 'undefined') {
+      Object.values(CAT_CATALOG).forEach((cat) => {
+        const isUnlocked = (this.stats.unlockedCats || ['silver']).includes(cat.id);
+        const isEquipped = this.stats.equippedCat === cat.id;
+
+        const item = document.createElement('div');
+        item.className = `shop-item${isEquipped ? ' equipped' : ''}`;
+
+        const svgMarkup = typeof renderCatAvatarSVG === 'function'
+          ? renderCatAvatarSVG(cat.id, isEquipped ? 'happy' : 'normal')
+          : '🐱';
+
+        let btnClass = 'buy';
+        let btnText = `解锁 ${cat.price} 🐟`;
+        if (isEquipped) {
+          btnClass = 'equipped';
+          btnText = '已换上 ✓';
+        } else if (isUnlocked) {
+          btnClass = 'equip';
+          btnText = '换上';
+        }
+
+        item.innerHTML = `
+          <div class="shop-item-left">
+            <div class="shop-item-icon">${svgMarkup}</div>
+            <div>
+              <div class="shop-item-title">${cat.name}</div>
+              <div class="shop-item-desc">${cat.desc}</div>
+            </div>
+          </div>
+          <button class="shop-action-btn ${btnClass}" ${isEquipped ? 'disabled' : ''}>${btnText}</button>
+        `;
+
+        const actionBtn = item.querySelector('.shop-action-btn');
+        actionBtn.addEventListener('click', () => {
+          if (isEquipped) return;
+          if (isUnlocked) {
+            this.stats.equippedCat = cat.id;
+            this.saveStats();
+            this.applyCatTheme(cat.id);
+            this.sound.playTap();
+            this.setNekoMood('happy', cat.quotes?.[0] || `${cat.name}闪亮登场喵~ ✨`);
+            this.renderShopList();
+          } else if (this.spendFish(cat.price)) {
+            if (!this.stats.unlockedCats) this.stats.unlockedCats = ['silver'];
+            this.stats.unlockedCats.push(cat.id);
+            this.stats.equippedCat = cat.id;
+            this.saveStats();
+            this.applyCatTheme(cat.id);
+            this.sound.playShopPurchase();
+            this.setNekoMood('excited', `🎉 欢迎新伙伴「${cat.name}」加入猫窝！主题已切换喵~`);
+            const nekoEl = document.getElementById('neko-avatar-btn');
+            if (nekoEl && this.fx) {
+              const pos = this.getCanvasPos(nekoEl);
+              this.fx.cellBurst(pos.x, pos.y, 6);
+            }
+            this.renderShopList();
+          } else {
+            this.sound.playError();
+            if (balanceEl) {
+              balanceEl.textContent = `差 ${(cat.price - balance).toLocaleString()} 🐟！当前 ${balance.toLocaleString()} 🐟`;
+              setTimeout(() => {
+                if (document.getElementById('modal-shop')?.classList.contains('open')) {
+                  balanceEl.textContent = `${(this.stats.fishBalance || 0).toLocaleString()} 🐟`;
+                }
+              }, 1400);
+            }
+          }
+        });
+
+        listEl.appendChild(item);
+      });
+    } else if (this.shopTab === 'toys' && typeof TOY_CATALOG !== 'undefined') {
+      Object.values(TOY_CATALOG).forEach((toy) => {
+        const isUnlocked = (this.stats.unlockedToys || []).includes(toy.id);
+        const isEquipped = this.stats.equippedToy === toy.id;
+
+        const item = document.createElement('div');
+        item.className = `shop-item${isEquipped ? ' equipped' : ''}`;
+
+        let btnClass = 'buy';
+        let btnText = `购买 ${toy.price} 🐟`;
+        if (isEquipped) {
+          btnClass = 'equipped';
+          btnText = '摆放中 ✓';
+        } else if (isUnlocked) {
+          btnClass = 'equip';
+          btnText = '摆进猫窝';
+        }
+
+        item.innerHTML = `
+          <div class="shop-item-left">
+            <div class="shop-item-icon">${toy.icon}</div>
+            <div>
+              <div class="shop-item-title">${toy.name}</div>
+              <div class="shop-item-desc">${toy.desc}</div>
+            </div>
+          </div>
+          <button class="shop-action-btn ${btnClass}" ${isEquipped ? 'disabled' : ''}>${btnText}</button>
+        `;
+
+        const actionBtn = item.querySelector('.shop-action-btn');
+        actionBtn.addEventListener('click', () => {
+          if (isEquipped) return;
+          if (isUnlocked) {
+            this.stats.equippedToy = toy.id;
+            this.saveStats();
+            this.renderToySlot();
+            this.sound.playTap();
+            this.setNekoMood('happy', toy.quote);
+            this.renderShopList();
+          } else if (this.spendFish(toy.price)) {
+            if (!this.stats.unlockedToys) this.stats.unlockedToys = [];
+            this.stats.unlockedToys.push(toy.id);
+            this.stats.equippedToy = toy.id;
+            this.saveStats();
+            this.renderToySlot();
+            this.sound.playShopPurchase();
+            this.setNekoMood('excited', `🛍️ 买到「${toy.name}」啦！快点右上角小摆件逗猫吧~`);
+            this.renderShopList();
+          } else {
+            this.sound.playError();
+            if (balanceEl) {
+              balanceEl.textContent = `差 ${(toy.price - balance).toLocaleString()} 🐟！当前 ${balance.toLocaleString()} 🐟`;
+              setTimeout(() => {
+                if (document.getElementById('modal-shop')?.classList.contains('open')) {
+                  balanceEl.textContent = `${(this.stats.fishBalance || 0).toLocaleString()} 🐟`;
+                }
+              }, 1400);
+            }
+          }
+        });
+
+        listEl.appendChild(item);
+      });
+    }
   }
 
   // Modals management (auto-pauses timer while open!)
+  renderDailyCalendar() {
+    const gridEl = document.getElementById('stats-calendar-grid');
+    if (!gridEl) return;
+
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const todayDay = now.getDate();
+
+    const monthLabel = document.getElementById('calendar-month-label');
+    if (monthLabel) {
+      monthLabel.textContent = `📅 ${year}年${month + 1}月打卡`;
+    }
+
+    const streakLabel = document.getElementById('calendar-streak-label');
+    if (streakLabel) {
+      streakLabel.textContent = `🔥 连续打卡: ${this.calculateDailyStreak()} 天`;
+    }
+
+    const completedSet = new Set(this.stats.dailyCompletedDates || []);
+    const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7; // Monday = 0
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    gridEl.innerHTML = '';
+
+    for (let i = 0; i < firstWeekday; i++) {
+      const blank = document.createElement('div');
+      blank.className = 'calendar-day';
+      gridEl.appendChild(blank);
+    }
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isChecked = completedSet.has(dateStr);
+      const isToday = d === todayDay;
+
+      const cell = document.createElement('div');
+      cell.className = `calendar-day${isToday ? ' today' : ''}${isChecked ? ' checked' : ''}`;
+      cell.title = isChecked ? `${dateStr} 已打卡` : dateStr;
+      cell.textContent = isChecked ? '🐾' : String(d);
+      gridEl.appendChild(cell);
+    }
+  }
+
   openStatsModal() {
     this.isPaused = true;
     document.getElementById('s-total-wins').textContent = this.stats.totalWins || 0;
     document.getElementById('s-total-score').textContent = (this.stats.totalScore || 0).toLocaleString();
     document.getElementById('s-best-combo').textContent = `x${this.stats.bestCombo || 0}`;
+
+    this.renderDailyCalendar();
 
     const listEl = document.getElementById('stats-diff-list');
     if (listEl) {
@@ -1450,6 +2092,7 @@ class ArcadeSudokuGame {
 
   openDifficultyModal() {
     this.isPaused = true;
+    this.updateDailyIndicators();
     document.getElementById('modal-difficulty').classList.add('open');
   }
 

@@ -21,6 +21,7 @@ const PUBLIC_FILES = new Set([
   'sudoku.js',
   'audio.js',
   'fx.js',
+  'catalog.js',
   'game.js',
   'manifest.json',
   'sw.js',

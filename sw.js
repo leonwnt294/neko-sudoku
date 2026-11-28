@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arcade-sudoku-v8';
+const CACHE_NAME = 'arcade-sudoku-v12';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS_TO_CACHE = [
   './sudoku.js',
   './audio.js',
   './fx.js',
+  './catalog.js',
   './game.js',
   './manifest.json',
   './icon.svg'
