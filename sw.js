@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arcade-sudoku-v12';
+const CACHE_NAME = 'arcade-sudoku-v15';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -15,7 +15,13 @@ const ASSETS_TO_CACHE = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS_TO_CACHE);
+      return Promise.all(
+        ASSETS_TO_CACHE.map((url) =>
+          fetch(new Request(url, { cache: 'reload' })).then((resp) => {
+            if (resp && resp.ok) return cache.put(url, resp);
+          }).catch(() => {})
+        )
+      );
     })
   );
   self.skipWaiting();
@@ -37,17 +43,23 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(event.request).catch(() => {
-        // Fallback to cache index for navigations
-        if (event.request.mode === 'navigate') {
-          return caches.match('./index.html');
+    fetch(event.request)
+      .then((networkResp) => {
+        if (networkResp && networkResp.ok && event.request.url.startsWith(self.location.origin)) {
+          const copy = networkResp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }
-      });
-    })
+        return networkResp;
+      })
+      .catch(() => {
+        return caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
+          if (cachedResponse) return cachedResponse;
+          if (event.request.mode === 'navigate') {
+            return caches.match('./index.html');
+          }
+        });
+      })
   );
 });

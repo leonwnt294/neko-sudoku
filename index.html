@@ -10,7 +10,7 @@
   <meta name="description" content="超可爱的软萌糖果数独！Q弹果冻动效、马林巴琴音效、爱心星星粒子爆炸，解压治愈神作！">
   <title>✨ 萌趣数独 - Cute Sudoku</title>
   <link rel="manifest" href="manifest.json">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=15">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
 </head>
 <body>
@@ -170,136 +170,155 @@
 
   <!-- Modal: Difficulty Selector + Daily Challenge -->
   <div id="modal-difficulty" class="modal-backdrop">
-    <div class="modal-card">
-      <h2 class="modal-title">选择关卡难度</h2>
-      <button id="btn-daily-entry" class="btn-daily-banner">
-        <span>📅 每日喵题（今日固定挑战）</span>
-        <span id="daily-entry-status">首通 +100 🐟</span>
-      </button>
-      <div style="display: flex; flex-direction: column; gap: 8px;">
-        <button class="btn-secondary diff-opt" data-diff="beginner">🌱 萌新模式 (48个提示数字)</button>
-        <button class="btn-secondary diff-opt" data-diff="easy">⭐ 轻松简单 (40个提示数字)</button>
-        <button class="btn-secondary diff-opt" data-diff="medium">🔥 刚刚好 (33个提示数字)</button>
-        <button class="btn-secondary diff-opt" data-diff="hard">⚡ 稍有挑战 (28个提示数字)</button>
-        <button class="btn-secondary diff-opt" data-diff="expert">👑 烧脑大师 (24个提示数字)</button>
+    <div class="modal-card modal-fixed">
+      <div class="modal-header">
+        <h2 class="modal-title">选择关卡难度</h2>
+        <button class="modal-close-btn" type="button" aria-label="关闭选择难度弹窗" data-close-modal>✕</button>
       </div>
-      <button id="close-diff-modal" class="btn-secondary" style="margin-top: 4px;">返回游戏</button>
+      <div class="modal-body">
+        <button id="btn-daily-entry" class="btn-daily-banner">
+          <span>📅 每日喵题（今日固定挑战）</span>
+          <span id="daily-entry-status">首通 +100 🐟</span>
+        </button>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <button class="btn-secondary diff-opt" data-diff="beginner">🌱 萌新模式 (48个提示数字)</button>
+          <button class="btn-secondary diff-opt" data-diff="easy">⭐ 轻松简单 (40个提示数字)</button>
+          <button class="btn-secondary diff-opt" data-diff="medium">🔥 刚刚好 (33个提示数字)</button>
+          <button class="btn-secondary diff-opt" data-diff="hard">⚡ 稍有挑战 (28个提示数字)</button>
+          <button class="btn-secondary diff-opt" data-diff="expert">👑 烧脑大师 (24个提示数字)</button>
+        </div>
+      </div>
+      <button id="close-diff-modal" class="btn-secondary modal-footer-btn">返回游戏</button>
     </div>
   </div>
 
   <!-- Modal: Neko Shop (陪玩喵酱 & 猫窝小摆件) -->
   <div id="modal-shop" class="modal-backdrop">
-    <div class="modal-card">
-      <h2 class="modal-title">🛍️ 喵酱小铺</h2>
-      <div class="shop-header-bar">
+    <div class="modal-card modal-fixed">
+      <div class="modal-header">
+        <h2 class="modal-title">🛍️ 喵酱小铺</h2>
+        <button class="modal-close-btn" type="button" aria-label="关闭喵酱小铺" data-close-modal>✕</button>
+      </div>
+      <div class="shop-header-bar" style="flex-shrink: 0;">
         <span>当前小鱼干余额</span>
         <span id="shop-fish-balance" style="color: var(--candy-pink-deep); font-size: 16px;">0 🐟</span>
       </div>
-      <div class="shop-tabs">
+      <div class="shop-tabs" style="flex-shrink: 0;">
         <button id="shop-tab-cats" class="shop-tab active">🐱 陪玩喵酱</button>
         <button id="shop-tab-toys" class="shop-tab">🧶 猫窝小摆件</button>
       </div>
-      <div id="shop-list" class="shop-grid">
-        <!-- Populated dynamically by game.js -->
+      <div class="modal-body">
+        <div id="shop-list" class="shop-grid">
+          <!-- Populated dynamically by game.js -->
+        </div>
       </div>
-      <button id="close-shop-modal" class="btn-secondary">返回游戏</button>
+      <button id="close-shop-modal" class="btn-secondary modal-footer-btn">返回游戏</button>
     </div>
   </div>
 
   <!-- Modal: Settings -->
   <div id="modal-settings" class="modal-backdrop">
-    <div class="modal-card">
-      <h2 class="modal-title">游戏设置</h2>
-      
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-name">十字瞄准光波</span>
-          <span class="setting-desc">高亮当前选中格子的行、列与九宫格</span>
+    <div class="modal-card modal-fixed">
+      <div class="modal-header">
+        <h2 class="modal-title">游戏设置</h2>
+        <button class="modal-close-btn" type="button" aria-label="关闭游戏设置" data-close-modal>✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">十字瞄准光波</span>
+            <span class="setting-desc">高亮当前选中格子的行、列与九宫格</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-crosshair" checked>
+            <span class="slider"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input type="checkbox" id="set-crosshair" checked>
-          <span class="slider"></span>
-        </label>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">同数字全盘点亮</span>
+            <span class="setting-desc">点选数字时点亮棋盘内相同数字及便签</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-same" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">马达轻微触感</span>
+            <span class="setting-desc">连击、消除与失误时触发温柔微振</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-haptic" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">三颗红心挑战</span>
+            <span class="setting-desc">关闭时为无限容错的轻松治愈模式</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-mistake-limit">
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
 
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-name">同数字全盘点亮</span>
-          <span class="setting-desc">点选数字时点亮棋盘内相同数字及便签</span>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="set-same" checked>
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-name">马达轻微触感</span>
-          <span class="setting-desc">连击、消除与失误时触发温柔微振</span>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="set-haptic" checked>
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-name">三颗红心挑战</span>
-          <span class="setting-desc">关闭时为无限容错的轻松治愈模式</span>
-        </div>
-        <label class="switch">
-          <input type="checkbox" id="set-mistake-limit">
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <button id="close-settings-modal" class="btn-primary" style="margin-top: 8px;">保存并关闭</button>
+      <button id="close-settings-modal" class="btn-primary modal-footer-btn">保存并关闭</button>
     </div>
   </div>
 
   <!-- Modal: Stats, Records & Daily Calendar -->
   <div id="modal-stats" class="modal-backdrop">
-    <div class="modal-card">
-      <h2 class="modal-title">🏆 喵酱荣誉殿堂</h2>
-      <div class="victory-stats" style="grid-template-columns: repeat(3, 1fr); padding: 10px;">
-        <div class="v-stat">
-          <span id="s-total-wins" class="v-stat-val">0</span>
-          <span class="v-stat-label">累计通关</span>
-        </div>
-        <div class="v-stat">
-          <span id="s-total-score" class="v-stat-val" style="color: var(--candy-coral);">0</span>
-          <span class="v-stat-label">累计小鱼干</span>
-        </div>
-        <div class="v-stat">
-          <span id="s-best-combo" class="v-stat-val" style="color: var(--candy-purple);">x0</span>
-          <span class="v-stat-label">最高连击</span>
-        </div>
+    <div class="modal-card modal-fixed">
+      <div class="modal-header">
+        <h2 class="modal-title">🏆 喵酱荣誉殿堂</h2>
+        <button class="modal-close-btn" type="button" aria-label="关闭荣誉殿堂" data-close-modal>✕</button>
       </div>
+      <div class="modal-body">
+        <div class="victory-stats" style="grid-template-columns: repeat(3, 1fr); padding: 10px;">
+          <div class="v-stat">
+            <span id="s-total-wins" class="v-stat-val">0</span>
+            <span class="v-stat-label">累计通关</span>
+          </div>
+          <div class="v-stat">
+            <span id="s-total-score" class="v-stat-val" style="color: var(--candy-coral);">0</span>
+            <span class="v-stat-label">累计小鱼干</span>
+          </div>
+          <div class="v-stat">
+            <span id="s-best-combo" class="v-stat-val" style="color: var(--candy-purple);">x0</span>
+            <span class="v-stat-label">最高连击</span>
+          </div>
+        </div>
 
-      <!-- Monthly Daily Check-in Calendar -->
-      <div class="calendar-section">
-        <div class="calendar-header">
-          <span id="calendar-month-label">📅 每日喵题打卡</span>
-          <span id="calendar-streak-label" style="color: var(--candy-coral);">🔥 连续打卡: 0 天</span>
+        <!-- Monthly Daily Check-in Calendar -->
+        <div class="calendar-section">
+          <div class="calendar-header">
+            <span id="calendar-month-label">📅 每日喵题打卡</span>
+            <span id="calendar-streak-label" style="color: var(--candy-coral);">🔥 连续打卡: 0 天</span>
+          </div>
+          <div class="calendar-weekdays">
+            <span class="calendar-weekday">一</span>
+            <span class="calendar-weekday">二</span>
+            <span class="calendar-weekday">三</span>
+            <span class="calendar-weekday">四</span>
+            <span class="calendar-weekday">五</span>
+            <span class="calendar-weekday">六</span>
+            <span class="calendar-weekday">日</span>
+          </div>
+          <div id="stats-calendar-grid" class="calendar-grid" style="margin-top: 4px;"></div>
         </div>
-        <div class="calendar-weekdays">
-          <span class="calendar-weekday">一</span>
-          <span class="calendar-weekday">二</span>
-          <span class="calendar-weekday">三</span>
-          <span class="calendar-weekday">四</span>
-          <span class="calendar-weekday">五</span>
-          <span class="calendar-weekday">六</span>
-          <span class="calendar-weekday">日</span>
-        </div>
-        <div id="stats-calendar-grid" class="calendar-grid" style="margin-top: 4px;"></div>
-      </div>
 
-      <div id="stats-diff-list" class="stats-diff-list">
-        <!-- Populated dynamically by game.js -->
+        <div id="stats-diff-list" class="stats-diff-list">
+          <!-- Populated dynamically by game.js -->
+        </div>
       </div>
-      <button id="close-stats-modal" class="btn-primary">返回游戏</button>
+      <button id="close-stats-modal" class="btn-primary modal-footer-btn">返回游戏</button>
     </div>
   </div>
 

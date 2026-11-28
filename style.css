@@ -865,10 +865,6 @@ body::before {
   gap: 5px;
 }
 
-.keypad-erase-btn {
-  display: none;
-}
-
 button,
 .cell,
 .num-btn,
@@ -925,6 +921,10 @@ button,
 .num-btn:active {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--pill-shadow);
+}
+
+.num-btn.keypad-erase-btn {
+  display: none;
 }
 
 .num-btn .num-val {
@@ -1004,8 +1004,9 @@ button,
   border-radius: 26px;
   width: 100%;
   max-width: 390px;
-  max-height: 86dvh;
+  max-height: 85dvh;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 20px 18px;
   display: flex;
   flex-direction: column;
@@ -1013,6 +1014,59 @@ button,
   box-shadow: var(--card-shadow);
   transform: scale(0.88);
   transition: transform 0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.modal-card.modal-fixed {
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 40px;
+  padding: 0 42px;
+  flex-shrink: 0;
+}
+
+.modal-close-btn {
+  position: absolute;
+  right: -2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2px solid var(--border-soft);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: 16px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.modal-close-btn:active {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+
+.modal-footer-btn {
+  flex-shrink: 0;
 }
 
 .modal-backdrop.open .modal-card {
@@ -1409,16 +1463,26 @@ input:checked + .slider:before {
 
   .top-header {
     height: 36px;
+    gap: 4px;
   }
 
   .brand-badge {
-    font-size: 15px;
+    font-size: 14px;
+  }
+
+  .diff-selector-btn {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+
+  .top-icons {
+    gap: 4px;
   }
 
   .icon-btn {
-    width: 30px;
-    height: 30px;
-    font-size: 14px;
+    width: 29px;
+    height: 29px;
+    font-size: 13px;
     border-radius: 10px;
   }
 
@@ -1484,7 +1548,7 @@ input:checked + .slider:before {
     gap: 6px;
   }
 
-  .keypad-erase-btn {
+  .num-btn.keypad-erase-btn {
     display: flex;
   }
 

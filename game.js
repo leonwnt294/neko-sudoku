@@ -295,13 +295,30 @@ class ArcadeSudokuGame {
     soundBtn.classList.toggle('active', this.sound.soundEnabled);
     soundBtn.innerHTML = this.sound.soundEnabled ? '🎵' : '🔇';
 
-    // Modals
+    // Modals (bottom buttons + top-right X buttons + backdrop click-to-close)
     document.getElementById('close-diff-modal').addEventListener('click', () => this.closeModals());
     document.getElementById('close-shop-modal')?.addEventListener('click', () => this.closeModals());
     document.getElementById('shop-tab-cats')?.addEventListener('click', () => this.switchShopTab('cats'));
     document.getElementById('shop-tab-toys')?.addEventListener('click', () => this.switchShopTab('toys'));
     document.getElementById('close-settings-modal').addEventListener('click', () => this.closeModals());
     document.getElementById('close-stats-modal')?.addEventListener('click', () => this.closeModals());
+    document.querySelectorAll('[data-close-modal]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.sound.playTap();
+        this.closeModals();
+      });
+    });
+
+    const nonDismissibleModals = new Set(['modal-gameover', 'modal-victory']);
+    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop && !nonDismissibleModals.has(backdrop.id)) {
+          this.sound.playTap();
+          this.closeModals();
+        }
+      });
+    });
+
     document.getElementById('btn-play-again').addEventListener('click', () => {
       this.closeModals();
       this.startNewGame(this.difficulty);
@@ -329,9 +346,13 @@ class ArcadeSudokuGame {
       });
     });
 
-    // Keyboard controls support for desktop / tablets
+    // Keyboard controls support for desktop / tablets (including Esc to close modals)
     window.addEventListener('keydown', (e) => {
-      if (this.isGameOver) return;
+      if (e.key === 'Escape') {
+        this.closeDismissibleModals();
+        return;
+      }
+      if (this.isGameOver || this.hasOpenModal()) return;
       if (e.key >= '1' && e.key <= '9') {
         this.handleNumberInput(parseInt(e.key, 10));
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -2099,6 +2120,14 @@ class ArcadeSudokuGame {
   openSettingsModal() {
     this.isPaused = true;
     document.getElementById('modal-settings').classList.add('open');
+  }
+
+  closeDismissibleModals() {
+    const openModals = Array.from(document.querySelectorAll('.modal-backdrop.open'));
+    const hasNonDismissible = openModals.some(m => m.id === 'modal-gameover' || m.id === 'modal-victory');
+    if (openModals.length === 0 || hasNonDismissible) return;
+    this.sound.playTap();
+    this.closeModals();
   }
 
   closeModals() {
